@@ -975,11 +975,6 @@ export default function App() {
 
         {tab === "home" && !selectedStockId && (
           <>
-            {data.farms.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
-                <WeeklySummaryWidget enrichedStocks={enrichedStocks} farms={data.farms} onOpenWeekly={() => navigateTo("weekly")} />
-              </div>
-            )}
             <HomeView enrichedStocks={sortedByUrgency} farmName={farmName} productInfo={productInfo} filterStatus={filterStatus} setFilterStatus={setFilterStatus} farms={data.farms} onUpdateVisitDate={updateFarmVisitDate} onSelect={(id) => navigateTo("detail", id)} />
           </>
         )}
@@ -1012,8 +1007,6 @@ export default function App() {
 
 function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilterStatus, farms, onUpdateVisitDate, onSelect }) {
   const [searchQuery, setSearchQuery] = useState("");
-  const critical = enrichedStocks.filter((s) => s.status === "critical").length;
-  const warning = enrichedStocks.filter((s) => s.status === "warning").length;
 
   const sunday = useMemo(() => getSundayOf(todayStr()), []);
   const needsThisWeek = useMemo(() => enrichedStocks.filter((s) => s.stockoutDate && s.stockoutDate <= sunday), [enrichedStocks, sunday]);
@@ -1038,13 +1031,6 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
           </button>
         )}
       </div>
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <StatCard label="危険 (3日以内)" value={critical} color={COLORS.rust} />
-        <StatCard label="注意 (7日以内)" value={warning} color={COLORS.amber} />
-        <div onClick={() => setFilterStatus("thisWeek")} style={{ cursor: "pointer", flex: 1, minWidth: 130 }}>
-          <StatCard label="今週配達が必要（月〜金）" value={needsThisWeek.length} color={COLORS.steel} />
-        </div>
-      </div>
       <div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, color: COLORS.textDim, textTransform: "uppercase" }}>農家全体の在庫状況（切れそうな順）</div>
@@ -1059,7 +1045,7 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {searched.length === 0 && <Empty text={q ? `「${q}」に一致する農家がありません` : "該当する在庫アイテムがありません"} />}
           {searched.map((s) => (
-            <div key={s.id} onClick={() => onSelect(s.id)} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "12px 16px", display: "flex", alignItems: "center", gap: 16, cursor: "pointer", flexWrap: "wrap" }}>
+            <div key={s.id} onClick={() => onSelect(s.id)} style={{ background: needsThisWeekIds.has(s.id) ? `${COLORS.amber}0D` : COLORS.panel, border: needsThisWeekIds.has(s.id) ? `2px solid ${COLORS.amber}` : `1px solid ${COLORS.border}`, borderRadius: 7, padding: "12px 16px", display: "flex", alignItems: "center", gap: 16, cursor: "pointer", flexWrap: "wrap" }}>
               <div style={{ width: 140, flexShrink: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{farmName(s.farmId)}</div>
                 <div style={{ fontSize: 12, color: COLORS.textDim }}><ProductChip name={productInfo(s.productId).name} /></div>

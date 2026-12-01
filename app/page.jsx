@@ -20,9 +20,9 @@ const APP_PASSCODE = process.env.NEXT_PUBLIC_APP_PASSCODE || "";
 const GAUGE_MAX_DAYS = 30;
 
 const COLORS = {
-  bg: "#161B22", panel: "#1E2530", panelAlt: "#252D3A", border: "#333F4F",
+  bg: "#0D1218", panel: "#141B24", panelAlt: "#1B2531", border: "#26313F",
   text: "#EDEBE2", textDim: "#9AA5B1", sage: "#7C9A82", amber: "#D9A544",
-  rust: "#C1502E", gray: "#5B6572", steel: "#5C7C99",
+  rust: "#D0604F", gray: "#5B6572", steel: "#5C7C99",
 };
 
 // 商品ごとの色分け（表示専用）。キーワードは上から順に判定する。
@@ -369,9 +369,30 @@ function Sparkline({ logs, color, width = 96, height = 26 }) {
   }).join(" ");
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: "block" }}>
-      <polyline points={points} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+      <polyline points={points} pathLength={100} className="fsg-spark" fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
+}
+
+// 0→value を 900ms で easeOut 表示する数字
+function CountUp({ value, style }) {
+  const [display, setDisplay] = useState(0);
+  useEffect(() => {
+    const target = Number(value) || 0;
+    const duration = 900;
+    let start = null;
+    let raf;
+    const step = (ts) => {
+      if (start === null) start = ts;
+      const p = Math.min((ts - start) / duration, 1);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDisplay(Math.round(target * eased));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span style={style}>{display}</span>;
 }
 
 function TrendBadge({ trend }) {
@@ -935,6 +956,10 @@ export default function App() {
 
   return (
     <div style={{ fontFamily: "'IBM Plex Sans JP', sans-serif", background: COLORS.bg, color: COLORS.text, minHeight: "100vh" }}>
+      <style>{`@keyframes fsgFade { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.fsg-card { animation: fsgFade .6s ease both; }
+@keyframes fsgDraw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.fsg-spark { stroke-dasharray: 100; animation: fsgDraw 1.4s ease both; }`}</style>
       <div style={{ padding: "16px 20px", borderBottom: `1px solid ${COLORS.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", background: COLORS.panel, flexWrap: "wrap", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ width: 30, height: 30, borderRadius: 6, background: COLORS.sage, display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -945,16 +970,9 @@ export default function App() {
             <div style={{ fontSize: 11, color: COLORS.textDim }}>飼料在庫管理</div>
           </div>
         </div>
-        <nav style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin]].map(([key, label, Icon]) => (
-            <button key={key} onClick={() => navigateTo(key)} style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "none", cursor: "pointer", padding: "8px 12px", borderRadius: 5, color: tab === key ? COLORS.text : COLORS.textDim, borderBottom: tab === key ? `2px solid ${COLORS.sage}` : "2px solid transparent", fontSize: 13, fontWeight: 500 }}>
-              <Icon size={15} /> {label}
-            </button>
-          ))}
-        </nav>
       </div>
 
-      <div style={{ padding: 20, maxWidth: 1100, margin: "0 auto" }}>
+      <div style={{ padding: 20, paddingBottom: 92, maxWidth: 1100, margin: "0 auto" }}>
         {cacheSavedAt != null && (
           <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.amber, fontSize: 12, padding: "6px 10px", marginBottom: 8 }}>
             オフライン：{fmtSavedAt(cacheSavedAt)} 時点のデータを表示中
@@ -1001,6 +1019,19 @@ export default function App() {
         {tab === "alerts" && (<AlertsView items={alertItems} enrichedStocks={enrichedStocks} farmName={farmName} productInfo={productInfo} leadDays={leadDays} setLeadDays={setLeadDays} onSelect={(id) => navigateTo("detail", id)} />)}
         {tab === "map" && <MapView />}
       </div>
+
+      <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 1200, background: "#10161E", borderTop: `1px solid ${COLORS.border}`, display: "flex" }}>
+        {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin]].map(([key, label, Icon]) => {
+          const active = tab === key;
+          return (
+            <button key={key} onClick={() => navigateTo(key)} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", cursor: "pointer", padding: "8px 0 11px", color: active ? COLORS.sage : COLORS.gray }}>
+              {active && <span style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 16, height: 3, borderRadius: 2, background: COLORS.sage }} />}
+              <Icon size={17} />
+              <span style={{ fontSize: 10, fontWeight: active ? 700 : 400 }}>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }
@@ -1022,6 +1053,21 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <div style={{ display: "flex", alignItems: "stretch", background: `linear-gradient(135deg, ${COLORS.panelAlt}, ${COLORS.panel})`, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "12px 14px" }}>
+        {[
+          [needsThisWeek.length, "今週配達", COLORS.amber],
+          [enrichedStocks.filter((s) => s.status === "critical").length, "3日以内に切れる", COLORS.rust],
+          [enrichedStocks.length, "管理中の在庫", COLORS.text],
+        ].map(([num, label, color], idx) => (
+          <div key={label} style={{ display: "contents" }}>
+            {idx > 0 && <div style={{ width: 1, background: COLORS.border, flexShrink: 0 }} />}
+            <div style={{ flex: 1, textAlign: "center" }}>
+              <CountUp value={num} style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 24, fontWeight: 800, color }} />
+              <div style={{ fontSize: 10, color: COLORS.textDim }}>{label}</div>
+            </div>
+          </div>
+        ))}
+      </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "10px 14px" }}>
         <Search size={16} color={COLORS.textDim} />
         <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="農家名で検索" style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: COLORS.text, fontSize: 14, fontFamily: "inherit" }} />
@@ -1044,36 +1090,44 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {searched.length === 0 && <Empty text={q ? `「${q}」に一致する農家がありません` : "該当する在庫アイテムがありません"} />}
-          {searched.map((s) => (
-            <div key={s.id} onClick={() => onSelect(s.id)} style={{ background: needsThisWeekIds.has(s.id) ? `${COLORS.amber}0D` : COLORS.panel, border: needsThisWeekIds.has(s.id) ? `2px solid ${COLORS.amber}` : `1px solid ${COLORS.border}`, borderRadius: 7, padding: "12px 16px", display: "flex", alignItems: "center", gap: 16, cursor: "pointer", flexWrap: "wrap" }}>
-              <div style={{ width: 140, flexShrink: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>{farmName(s.farmId)}</div>
-                <div style={{ fontSize: 12, color: COLORS.textDim }}><ProductChip name={productInfo(s.productId).name} /></div>
+          {searched.map((s, i) => (
+            <div key={s.id} className="fsg-card" onClick={() => onSelect(s.id)} style={{ animationDelay: `${Math.min(i * 60, 600)}ms`, background: needsThisWeekIds.has(s.id) ? `${COLORS.amber}0D` : COLORS.panel, border: needsThisWeekIds.has(s.id) ? `2px solid ${COLORS.amber}` : `1px solid ${COLORS.border}`, borderRadius: 12, padding: "13px 14px", cursor: "pointer" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>{farmName(s.farmId)}</div>
+                  <div style={{ fontSize: 12, color: COLORS.textDim }}><ProductChip name={productInfo(s.productId).name} /></div>
+                </div>
+                <div style={{ textAlign: "right", flexShrink: 0 }}>
+                  <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 22, fontWeight: 800, color: STATUS_COLOR[s.status], lineHeight: 1 }}>
+                    {s.daysLeft == null ? "―" : (<>{Math.floor(s.daysLeft)}<span style={{ fontSize: 11, fontWeight: 600 }}>日</span></>)}
+                  </div>
+                  {s.stockoutDate && (
+                    <div style={{ fontSize: 10, color: COLORS.textDim, marginTop: 4 }}>{fmtDateWeekday(s.stockoutDate)} 切れ</div>
+                  )}
+                </div>
               </div>
-              <div style={{ flex: 1, minWidth: 130 }}>
+              <div style={{ marginTop: 10 }}>
                 <Gauge_ daysLeft={s.daysLeft} status={s.status} />
                 <Sparkline logs={sortedLogs(s)} color={productColor(productInfo(s.productId).name)} />
-                {s.stockoutDate && (
-                  <div style={{ fontSize: 10, color: needsThisWeekIds.has(s.id) ? COLORS.amber : COLORS.textDim, marginTop: 3, fontWeight: needsThisWeekIds.has(s.id) ? 600 : 400 }}>
-                    予測: {fmtDateWeekday(s.stockoutDate)}
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                <div>
+                  <div style={{ fontSize: 12, color: COLORS.textDim }}>
+                    {s.latest ? (<>本日予想 <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, color: COLORS.text }}>{Math.round(s.projectedRemaining)}{productInfo(s.productId).unit}</span></>) : "記録なし"}
                   </div>
-                )}
-              </div>
-              <div style={{ width: 100, textAlign: "right" }}>
-                <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 13, color: COLORS.textDim }}>{s.latest ? `${Math.round(s.projectedRemaining)}${productInfo(s.productId).unit}` : "記録なし"}</div>
-                {s.latest && <div style={{ fontSize: 10, color: COLORS.textDim }}>本日予想</div>}
-                {s.latest && <div style={{ fontSize: 10, marginTop: 2, color: daysBetween(s.latest.date, todayStr()) >= 14 ? COLORS.amber : COLORS.textDim }}>最終記録 {fmtDate(s.latest.date)}{daysBetween(s.latest.date, todayStr()) > 0 ? `（${daysBetween(s.latest.date, todayStr())}日前）` : ""}</div>}
-              </div>
-              <div style={{ width: 150, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
-                <VisitDateCell farm={farms.find((f) => f.id === s.farmId)} onUpdateVisitDate={onUpdateVisitDate} stockoutDate={s.stockoutDate} />
-              </div>
-              <div style={{ width: 90, display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                <StatusBadge status={s.status} />
-                {s.qtyAlert && <QtyAlertBadge qtyValue={s.qtyValue} unit={productInfo(s.productId).unit} />}
-                <TrendBadge trend={s.trend} />
-                {needsThisWeekIds.has(s.id) && (
-                  <span style={{ fontSize: 10, fontWeight: 600, color: COLORS.amber, border: `1px solid ${COLORS.amber}77`, borderRadius: 3, padding: "2px 6px", background: `${COLORS.amber}14`, whiteSpace: "nowrap" }}>今週配達</span>
-                )}
+                  {s.latest && <div style={{ fontSize: 10, marginTop: 2, color: daysBetween(s.latest.date, todayStr()) >= 14 ? COLORS.amber : COLORS.textDim }}>最終記録 {fmtDate(s.latest.date)}{daysBetween(s.latest.date, todayStr()) > 0 ? `（${daysBetween(s.latest.date, todayStr())}日前）` : ""}</div>}
+                </div>
+                <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+                  <StatusBadge status={s.status} />
+                  {s.qtyAlert && <QtyAlertBadge qtyValue={s.qtyValue} unit={productInfo(s.productId).unit} />}
+                  <TrendBadge trend={s.trend} />
+                  {needsThisWeekIds.has(s.id) && (
+                    <span style={{ fontSize: 10, fontWeight: 600, color: COLORS.amber, border: `1px solid ${COLORS.amber}77`, borderRadius: 3, padding: "2px 6px", background: `${COLORS.amber}14`, whiteSpace: "nowrap" }}>今週配達</span>
+                  )}
+                </div>
+                <div style={{ width: 150, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                  <VisitDateCell farm={farms.find((f) => f.id === s.farmId)} onUpdateVisitDate={onUpdateVisitDate} stockoutDate={s.stockoutDate} />
+                </div>
               </div>
             </div>
           ))}

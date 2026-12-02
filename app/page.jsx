@@ -9,9 +9,9 @@ import {
   Plus, Trash2, ChevronLeft, AlertTriangle, CalendarPlus,
   Warehouse, Package, X, Gauge, Download, Settings2, Home as HomeIcon,
   GripVertical, TrendingUp, TrendingDown, CalendarCheck, FileDown, Check, CalendarDays, Search, MapPin,
+  ClipboardList, Pencil, ExternalLink,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
-import mapPinsData from "./map-pins.json";
 
 // 簡易パスコード保護: Vercelの環境変数 NEXT_PUBLIC_APP_PASSCODE が設定されている場合のみ有効。
 // 未設定なら従来どおり素通りする。あくまで簡易的な抑止であり、本格的な認証ではない。
@@ -95,6 +95,14 @@ function loadCache() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.data) return null;
+    // 訪問マップ＋フォロー合体前の古いキャッシュにはキーが無いので空配列で補う
+    const d = parsed.data;
+    parsed.data = {
+      ...d,
+      visitFarms: Array.isArray(d.visitFarms) ? d.visitFarms : [],
+      followTasks: Array.isArray(d.followTasks) ? d.followTasks : [],
+      followNotes: Array.isArray(d.followNotes) ? d.followNotes : [],
+    };
     return parsed;
   } catch (e) { return null; }
 }
@@ -132,6 +140,52 @@ function applyOps(dataObj, ops) { return (ops || []).reduce((d, op) => applyOp(d
 function fmtSavedAt(ms) {
   const dt = new Date(ms);
   return `${dt.getMonth() + 1}月${dt.getDate()}日 ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+}
+
+// ---- 訪問マップ＋フォロー: 牧場とタスクの対応付け ----
+// タスクと牧場は customer が 牧場名 または 日報名 に完全一致するときだけ結びつく
+function taskMatchesFarm(task, farm) {
+  if (!task || !farm || !task.customer) return false;
+  return task.customer === farm.name || (!!farm.diary_name && task.customer === farm.diary_name);
+}
+function isOpenTask(t) { return t && t.status !== "done"; }
+// due_date 昇順（null は最後）→ id 昇順
+function compareTasksByDue(a, b) {
+  const da = a.due_date || null;
+  const db = b.due_date || null;
+  if (da !== db) {
+    if (da == null) return 1;
+    if (db == null) return -1;
+    return da < db ? -1 : 1;
+  }
+  return Number(a.id) - Number(b.id);
+}
+// 牧場に結びつく未完了タスクから follow_text / follow_due を算出
+function computeFollowFields(farm, tasks) {
+  const open = (tasks || []).filter((t) => isOpenTask(t) && taskMatchesFarm(t, farm)).sort(compareTasksByDue);
+  if (open.length === 0) return { follow_text: null, follow_due: null };
+  const dues = open.map((t) => t.due_date).filter(Boolean).sort();
+  return { follow_text: open.map((t) => t.title).join("／"), follow_due: dues.length > 0 ? dues[0] : null };
+}
+const TASK_STATUS = [["todo", "未着手"], ["doing", "対応中"], ["done", "完了"]];
+const TASK_STATUS_LABEL = { todo: "未着手", doing: "対応中", done: "完了" };
+const TASK_STATUS_COLOR = { todo: COLORS.steel, doing: COLORS.amber, done: COLORS.sage };
+const FARM_ZONES = ["北十勝", "西十勝", "南十勝", "東十勝", "釧路方面"];
+const ZONE_HINTS = [
+  [["上士幌", "士幌", "音更", "鹿追", "新得"], "北十勝"],
+  [["清水", "帯広", "芽室"], "西十勝"],
+  [["幕別", "大樹", "広尾", "更別", "中札内"], "南十勝"],
+  [["池田", "足寄", "豊頃", "本別", "浦幌"], "東十勝"],
+];
+function zoneHintFor(area) {
+  const a = String(area || "");
+  if (!a) return "";
+  for (const [keys, zone] of ZONE_HINTS) if (keys.some((k) => a.includes(k))) return zone;
+  return "";
+}
+function normalizeStages(stages) {
+  const arr = Array.isArray(stages) ? stages : [];
+  return [0, 1, 2, 3, 4].map((i) => !!arr[i]);
 }
 
 function computeDailyUsage(stock) {
@@ -525,7 +579,9 @@ function LockScreen({ onUnlock }) {
 }
 
 export default function App() {
-  const [data, setData] = useState({ farms: [], products: [], stocks: [] });
+  const [data, setData] = useState({ farms: [], products: [], stocks: [], visitFarms: [], followTasks: [], followNotes: [] });
+  // マップ→フォロータブへ「フォローを追加」でタスクフォーム初期値を受け渡す
+  const [followDraft, setFollowDraft] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("home");
   const [selectedStockId, setSelectedStockId] = useState(null);
@@ -577,18 +633,27 @@ export default function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [farmsRes, productsRes, stocksRes] = await Promise.all([
+      const [farmsRes, productsRes, stocksRes, visitFarmsRes, followTasksRes, followNotesRes] = await Promise.all([
         supabase.from("farms").select("*").order("region").order("order_num"),
         supabase.from("products").select("*").order("name"),
         supabase.from("stocks").select("*, logs(*)"),
+        supabase.from("visit_farms").select("*").order("id"),
+        supabase.from("follow_tasks").select("*").order("id"),
+        supabase.from("follow_notes").select("*").order("id"),
       ]);
       if (farmsRes.error) throw farmsRes.error;
       if (productsRes.error) throw productsRes.error;
       if (stocksRes.error) throw stocksRes.error;
+      if (visitFarmsRes.error) throw visitFarmsRes.error;
+      if (followTasksRes.error) throw followTasksRes.error;
+      if (followNotesRes.error) throw followNotesRes.error;
       const fresh = {
         farms: farmsRes.data || [],
         products: productsRes.data || [],
         stocks: (stocksRes.data || []).map((s) => ({ ...s, planned_deliveries: s.planned_deliveries || [] })),
+        visitFarms: visitFarmsRes.data || [],
+        followTasks: followTasksRes.data || [],
+        followNotes: followNotesRes.data || [],
       };
       saveCache(fresh);
       setData(pendingOpsRef.current.length > 0 ? applyOps(fresh, pendingOpsRef.current) : fresh);
@@ -707,6 +772,33 @@ export default function App() {
   }, [enrichedStocks]);
 
   const alertItems = useMemo(() => sortedByUrgency.filter((s) => (s.daysLeft != null && s.daysLeft <= leadDays + 7) || s.qtyAlert), [sortedByUrgency, leadDays]);
+
+  // 訪問先（visit_farms）ごとの派生情報: 未完了タスク・在庫アラート・フォロー有無
+  const visitFarmInfo = useMemo(() => {
+    const invFarmNameById = new Map((data.farms || []).map((f) => [f.id, f.name]));
+    const productById = new Map((data.products || []).map((p) => [p.id, p]));
+    const alertsByFarmName = new Map();
+    enrichedStocks.forEach((s) => {
+      if (!(s.status === "critical" || s.status === "warning" || s.qtyAlert)) return;
+      const fname = invFarmNameById.get(s.farmId);
+      if (!fname) return;
+      const p = productById.get(s.productId) || { name: "?", unit: "" };
+      let text;
+      if (s.qtyAlert && s.qtyValue != null) text = `${p.name} 残り約${Math.round(s.qtyValue)}${p.unit || ""}`;
+      else if (s.daysLeft != null) text = s.daysLeft <= 0 ? `${p.name} 在庫切れの見込み` : `${p.name} あと${Math.floor(s.daysLeft)}日`;
+      else text = p.name;
+      if (!alertsByFarmName.has(fname)) alertsByFarmName.set(fname, []);
+      alertsByFarmName.get(fname).push({ id: s.id, text, status: s.status, qtyAlert: s.qtyAlert });
+    });
+    const info = new Map();
+    (data.visitFarms || []).forEach((vf) => {
+      const openTasks = (data.followTasks || []).filter((t) => isOpenTask(t) && taskMatchesFarm(t, vf)).sort(compareTasksByDue);
+      const stockAlerts = [...(alertsByFarmName.get(vf.name) || []), ...(vf.diary_name && vf.diary_name !== vf.name ? alertsByFarmName.get(vf.diary_name) || [] : [])];
+      const hasFollow = openTasks.length > 0 || !!(vf.follow_text && String(vf.follow_text).trim());
+      info.set(vf.id, { openTasks, stockAlerts, hasFollow });
+    });
+    return info;
+  }, [data.visitFarms, data.followTasks, data.farms, data.products, enrichedStocks]);
 
   if (loading && data.farms.length === 0 && data.products.length === 0) {
     return <div style={{ minHeight: "100vh", background: COLORS.bg, color: COLORS.textDim, display: "flex", alignItems: "center", justifyContent: "center" }}>読み込み中...</div>;
@@ -948,6 +1040,128 @@ export default function App() {
     await refresh();
   };
 
+  // ---- 訪問マップ＋フォロー（visit_farms / follow_tasks / follow_notes）: オンライン時のみ書き込み ----
+  // id は identity 列ではないため「既存の最大id+1」を採番する（直前にサーバーの最大値を取得）
+  const nextIdFor = async (table) => {
+    const { data: rows, error: err } = await supabase.from(table).select("id").order("id", { ascending: false }).limit(1);
+    if (err) throw err;
+    return (rows && rows[0] ? Number(rows[0].id) : 0) + 1;
+  };
+
+  // 指定 customer に対応する牧場の follow_text / follow_due を再計算し、変わったものだけ更新する
+  const syncFollowForCustomers = async (customers) => {
+    const names = [...new Set((customers || []).filter(Boolean))];
+    if (names.length === 0) return true;
+    const [tasksRes, farmsRes] = await Promise.all([
+      supabase.from("follow_tasks").select("*"),
+      supabase.from("visit_farms").select("id, name, diary_name, follow_text, follow_due"),
+    ]);
+    if (tasksRes.error || farmsRes.error) { setError("フォロー同期に失敗: " + (tasksRes.error || farmsRes.error).message); return false; }
+    const targets = (farmsRes.data || []).filter((f) => names.some((n) => n === f.name || (!!f.diary_name && n === f.diary_name)));
+    for (const farm of targets) {
+      const next = computeFollowFields(farm, tasksRes.data || []);
+      if ((farm.follow_text ?? null) === next.follow_text && (farm.follow_due ?? null) === next.follow_due) continue;
+      const { error: err } = await supabase.from("visit_farms").update(next).eq("id", farm.id);
+      if (err) { setError("フォロー同期に失敗: " + err.message); return false; }
+    }
+    return true;
+  };
+
+  const addVisitFarm = async (payload) => {
+    if (!requireOnline()) return false;
+    try {
+      const id = await nextIdFor("visit_farms");
+      const { error: err } = await supabase.from("visit_farms").insert({ id, ...payload });
+      if (err) throw err;
+    } catch (e) { setError("牧場の追加に失敗: " + e.message); return false; }
+    setError(null);
+    await syncFollowForCustomers([payload.name, payload.diary_name]);
+    await refresh();
+    return true;
+  };
+  const updateVisitFarm = async (id, payload) => {
+    if (!requireOnline()) return false;
+    const before = data.visitFarms.find((f) => f.id === id);
+    const { error: err } = await supabase.from("visit_farms").update(payload).eq("id", id);
+    if (err) { setError("牧場の更新に失敗: " + err.message); return false; }
+    setError(null);
+    await syncFollowForCustomers([payload.name, payload.diary_name, before?.name, before?.diary_name]);
+    await refresh();
+    return true;
+  };
+  const deleteVisitFarm = async (id) => {
+    if (!requireOnline()) return false;
+    const { error: err } = await supabase.from("visit_farms").delete().eq("id", id);
+    if (err) { setError("牧場の削除に失敗: " + err.message); return false; }
+    setError(null);
+    await refresh();
+    return true;
+  };
+
+  const addFollowTask = async (payload) => {
+    if (!requireOnline()) return false;
+    try {
+      const id = await nextIdFor("follow_tasks");
+      const { error: err } = await supabase.from("follow_tasks").insert({
+        id, status: "todo", stages: [false, false, false, false, false], ...payload, updated_at: new Date().toISOString(),
+      });
+      if (err) throw err;
+    } catch (e) { setError("フォローの追加に失敗: " + e.message); return false; }
+    setError(null);
+    await syncFollowForCustomers([payload.customer]);
+    await refresh();
+    return true;
+  };
+  // 編集・ステータス変更・段階変更の共通入口
+  const updateFollowTask = async (id, patch) => {
+    if (!requireOnline()) return false;
+    const before = data.followTasks.find((t) => t.id === id);
+    const { error: err } = await supabase.from("follow_tasks").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+    if (err) { setError("フォローの更新に失敗: " + err.message); return false; }
+    setError(null);
+    await syncFollowForCustomers([before?.customer, patch.customer ?? before?.customer]);
+    await refresh();
+    return true;
+  };
+  const deleteFollowTask = async (id) => {
+    if (!requireOnline()) return false;
+    const before = data.followTasks.find((t) => t.id === id);
+    const { error: err } = await supabase.from("follow_tasks").delete().eq("id", id);
+    if (err) { setError("フォローの削除に失敗: " + err.message); return false; }
+    setError(null);
+    await syncFollowForCustomers([before?.customer]);
+    await refresh();
+    return true;
+  };
+
+  const addFollowNote = async (taskId, text) => {
+    if (!requireOnline()) return false;
+    const t = String(text || "").trim();
+    if (!t) return false;
+    try {
+      const id = await nextIdFor("follow_notes");
+      const { error: err } = await supabase.from("follow_notes").insert({ id, task_id: taskId, text: t });
+      if (err) throw err;
+    } catch (e) { setError("メモの追加に失敗: " + e.message); return false; }
+    setError(null);
+    await refresh();
+    return true;
+  };
+  const deleteFollowNote = async (id) => {
+    if (!requireOnline()) return false;
+    const { error: err } = await supabase.from("follow_notes").delete().eq("id", id);
+    if (err) { setError("メモの削除に失敗: " + err.message); return false; }
+    setError(null);
+    await refresh();
+    return true;
+  };
+
+  // マップの「フォローを追加」: フォロータブへ移動し、タスクフォームを customer 付きで開く
+  const openFollowFormFor = (customer) => {
+    setFollowDraft({ customer: customer || "", nonce: Date.now() });
+    navigateTo("follow");
+  };
+
   const selectedStock = enrichedStocks.find((s) => s.id === selectedStockId);
 
   if (APP_PASSCODE && !unlocked) {
@@ -1017,11 +1231,35 @@ export default function App() {
         {tab === "products" && (<ProductsView data={data} enrichedStocks={enrichedStocks} farmName={farmName} onAddProduct={addProduct} onDeleteProduct={deleteProduct} />)}
         {tab === "weekly" && (<WeeklyPlanView enrichedStocks={enrichedStocks} farms={data.farms} productInfo={productInfo} onUpdateVisitDate={updateFarmVisitDate} onAddPlannedDelivery={addPlannedDelivery} onDeletePlannedDelivery={deletePlannedDelivery} />)}
         {tab === "alerts" && (<AlertsView items={alertItems} enrichedStocks={enrichedStocks} farmName={farmName} productInfo={productInfo} leadDays={leadDays} setLeadDays={setLeadDays} onSelect={(id) => navigateTo("detail", id)} />)}
-        {tab === "map" && <MapView />}
+        {tab === "map" && (
+          <MapView
+            visitFarms={data.visitFarms || []}
+            farmInfo={visitFarmInfo}
+            onAddFarm={addVisitFarm}
+            onUpdateFarm={updateVisitFarm}
+            onDeleteFarm={deleteVisitFarm}
+            onAddFollow={openFollowFormFor}
+          />
+        )}
+        {tab === "follow" && (
+          <FollowView
+            tasks={data.followTasks || []}
+            notes={data.followNotes || []}
+            visitFarms={data.visitFarms || []}
+            draft={followDraft}
+            onConsumeDraft={() => setFollowDraft(null)}
+            onAddTask={addFollowTask}
+            onUpdateTask={updateFollowTask}
+            onDeleteTask={deleteFollowTask}
+            onAddNote={addFollowNote}
+            onDeleteNote={deleteFollowNote}
+            onAddFarm={addVisitFarm}
+          />
+        )}
       </div>
 
       <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 1200, background: "#10161E", borderTop: `1px solid ${COLORS.border}`, display: "flex" }}>
-        {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin]].map(([key, label, Icon]) => {
+        {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin], ["follow", "フォロー", ClipboardList]].map(([key, label, Icon]) => {
           const active = tab === key;
           return (
             <button key={key} onClick={() => navigateTo(key)} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", cursor: "pointer", padding: "8px 0 11px", color: active ? COLORS.sage : COLORS.gray }}>
@@ -2066,7 +2304,7 @@ function AlertsView({ items, enrichedStocks, farmName, productInfo, leadDays, se
   );
 }
 
-// ===== マップ（試作・読み取り専用）: app/map-pins.json のスナップショットを表示するだけ。Supabaseには触れない =====
+// ===== マップ: Supabase の visit_farms を表示・編集（フォロー/在庫アラートは派生判定） =====
 const MAP_ZONES = ["全て", "北十勝", "西十勝", "南十勝", "東十勝", "釧路方面"];
 const LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 const LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
@@ -2093,10 +2331,135 @@ function loadLeaflet() {
   });
 }
 
-function mapPinColor(f) {
-  if (f.followText) return "#E5484D";
-  if (f.stockAlert) return "#D9A544";
+// ピン色: フォローあり（未完了タスク or follow_text）→赤／在庫アラートあり→黄／その他→青灰
+function mapPinColor(info) {
+  if (info && info.hasFollow) return "#E5484D";
+  if (info && info.stockAlerts && info.stockAlerts.length > 0) return "#D9A544";
   return "#5C7C99";
+}
+
+// 画面全体を覆うフォーム用の枠（地図より前面・下部ナビより前面）
+function Overlay({ title, onClose, children }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(0,0,0,.6)", display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "24px 12px" }}>
+      <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 16, width: "100%", maxWidth: 520, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, letterSpacing: 0.5, color: COLORS.textDim }}>{title}</div>
+          <button onClick={onClose} aria-label="閉じる" style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", padding: 2 }}><X size={16} /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// 牧場フォーム（マップ/フォロー共用）。initial があれば編集、onSave(payload) は成功で true を返す
+function FarmForm({ initial, onSave, onClose }) {
+  const isEdit = !!(initial && initial.id != null);
+  const [name, setName] = useState(initial?.name || "");
+  const [diaryName, setDiaryName] = useState(initial?.diary_name || "");
+  const [address, setAddress] = useState("");
+  const [area, setArea] = useState(initial?.area || "");
+  const [zone, setZone] = useState(initial?.zone || zoneHintFor(initial?.area));
+  const [lastVisit, setLastVisit] = useState(initial?.last_visit || "");
+  const [note, setNote] = useState(initial?.note || "");
+  const [lat, setLat] = useState(initial?.lat != null ? String(initial.lat) : "");
+  const [lng, setLng] = useState(initial?.lng != null ? String(initial.lng) : "");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const onAreaChange = (v) => {
+    setArea(v);
+    const hint = zoneHintFor(v);
+    if (hint) setZone(hint);
+  };
+
+  const searchAddress = async () => {
+    const q = address.trim();
+    if (!q) { setMsg("住所を入力してください"); return; }
+    if (isOffline()) { setMsg("この操作はオンラインのときのみ可能です"); return; }
+    setMsg("検索中...");
+    try {
+      const res = await fetch(`https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(q)}`);
+      const list = await res.json();
+      const first = Array.isArray(list) ? list[0] : null;
+      const coords = first && first.geometry && first.geometry.coordinates;
+      if (!coords || coords.length < 2) { setMsg("位置が見つかりませんでした"); return; }
+      setLng(String(coords[0]));
+      setLat(String(coords[1]));
+      setMsg(`位置を設定しました：${(first.properties && first.properties.title) || q}`);
+    } catch (e) {
+      setMsg("位置検索に失敗しました: " + e.message);
+    }
+  };
+
+  const useCurrentLocation = () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) { setMsg("この端末では現在地を取得できません"); return; }
+    setMsg("現在地を取得中...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLat(String(pos.coords.latitude));
+        setLng(String(pos.coords.longitude));
+        setMsg("現在地を設定しました");
+      },
+      (err) => setMsg("現在地の取得に失敗しました: " + err.message),
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  };
+
+  const save = async () => {
+    if (!name.trim()) { setMsg("牧場名は必須です"); return; }
+    const latN = Number(lat);
+    const lngN = Number(lng);
+    if (lat.trim() === "" || lng.trim() === "" || !Number.isFinite(latN) || !Number.isFinite(lngN)) { setMsg("緯度・経度を数値で入力してください（住所検索か現在地でも設定できます）"); return; }
+    const payload = {
+      name: name.trim(),
+      diary_name: diaryName.trim() || null,
+      area: area.trim() || null,
+      zone: zone || null,
+      lat: latN,
+      lng: lngN,
+      last_visit: lastVisit || null,
+      note: note.trim() || null,
+    };
+    setBusy(true);
+    const ok = await onSave(payload);
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  const full = { ...inputStyle, width: "100%", boxSizing: "border-box" };
+  return (
+    <Overlay title={isEdit ? "牧場を編集" : "牧場を追加"} onClose={onClose}>
+      <Field label="牧場名（必須）"><input value={name} onChange={(e) => setName(e.target.value)} style={full} /></Field>
+      <Field label="日報名"><input value={diaryName} onChange={(e) => setDiaryName(e.target.value)} style={full} /></Field>
+      <Field label="住所（位置検索用）">
+        <div style={{ display: "flex", gap: 6 }}>
+          <input value={address} onChange={(e) => setAddress(e.target.value)} style={{ ...inputStyle, flex: 1, minWidth: 0 }} placeholder="例: 河東郡音更町..." />
+          <Btn onClick={searchAddress} type="button"><Search size={13} /> 住所から位置を検索</Btn>
+        </div>
+      </Field>
+      <Field label="市町村エリア"><input value={area} onChange={(e) => onAreaChange(e.target.value)} style={full} placeholder="例: 音更町" /></Field>
+      <Field label="方面ゾーン">
+        <select value={zone} onChange={(e) => setZone(e.target.value)} style={full}>
+          <option value="">（未設定）</option>
+          {FARM_ZONES.map((z) => <option key={z} value={z}>{z}</option>)}
+        </select>
+      </Field>
+      <Field label="最終訪問日（任意）"><input type="date" value={lastVisit} onChange={(e) => setLastVisit(e.target.value)} style={full} /></Field>
+      <Field label="メモ"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} style={{ ...full, resize: "vertical" }} /></Field>
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+        <Field label="緯度（必須）"><input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} style={{ ...inputStyle, width: 130 }} /></Field>
+        <Field label="経度（必須）"><input inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} style={{ ...inputStyle, width: 130 }} /></Field>
+        <Btn onClick={useCurrentLocation} type="button"><MapPin size={13} /> 現在地を使う</Btn>
+      </div>
+      {msg && <div style={{ fontSize: 12, color: COLORS.textDim }}>{msg}</div>}
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
+        <Btn onClick={onClose}>キャンセル</Btn>
+        <Btn variant="primary" onClick={save} disabled={busy}>{busy ? "保存中..." : "保存"}</Btn>
+      </div>
+    </Overlay>
+  );
 }
 
 function MapChip({ active, onClick, children }) {
@@ -2107,11 +2470,14 @@ function MapChip({ active, onClick, children }) {
   );
 }
 
-function MapView() {
-  const allFarms = mapPinsData.farms || [];
+function MapView({ visitFarms, farmInfo, onAddFarm, onUpdateFarm, onDeleteFarm, onAddFollow }) {
+  // id 昇順。ピン番号は id 順の連番（従来のピン番号と一致）
+  const allFarms = useMemo(() => [...(visitFarms || [])].sort((a, b) => Number(a.id) - Number(b.id)), [visitFarms]);
+  const infoOf = (f) => (farmInfo && farmInfo.get(f.id)) || { openTasks: [], stockAlerts: [], hasFollow: false };
   const [zone, setZone] = useState("全て");
   const [followOnly, setFollowOnly] = useState(false);
-  const [selectedFarm, setSelectedFarm] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [farmForm, setFarmForm] = useState(null); // null | { initial }
   const [mapReady, setMapReady] = useState(false);
   const [loadError, setLoadError] = useState("");
   const mapDivRef = useRef(null);
@@ -2120,9 +2486,11 @@ function MapView() {
   const detailRef = useRef(null);
 
   const visibleFarms = useMemo(
-    () => allFarms.filter((f) => (zone === "全て" || f.zone === zone) && (!followOnly || !!f.followText)),
-    [allFarms, zone, followOnly]
+    () => allFarms.filter((f) => (zone === "全て" || f.zone === zone) && (!followOnly || infoOf(f).hasFollow)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allFarms, zone, followOnly, farmInfo]
   );
+  const selectedFarm = useMemo(() => visibleFarms.find((f) => f.id === selectedId) || null, [visibleFarms, selectedId]);
 
   // Leaflet読み込み＋地図生成（1回だけ）。アンマウント時に地図を破棄する。
   useEffect(() => {
@@ -2156,11 +2524,11 @@ function MapView() {
     visibleFarms.forEach((f) => {
       if (typeof f.lat !== "number" || typeof f.lng !== "number") return;
       const num = allFarms.indexOf(f) + 1;
-      const sel = f === selectedFarm;
+      const sel = f.id === selectedId;
       const size = sel ? 38 : 26;
       const badgeStyle = [
         `width:${size}px`, `height:${size}px`, "border-radius:50%",
-        `background:${mapPinColor(f)}`, `border:${sel ? 3 : 2}px solid #fff`,
+        `background:${mapPinColor(infoOf(f))}`, `border:${sel ? 3 : 2}px solid #fff`,
         "color:#fff", `font-size:${sel ? 14 : 11}px`, "font-weight:700",
         "display:flex", "align-items:center", "justify-content:center",
         `box-shadow:${sel ? "0 0 0 6px rgba(255,255,255,.35), 0 2px 10px rgba(0,0,0,.6)" : "0 1px 4px rgba(0,0,0,.45)"}`,
@@ -2173,7 +2541,7 @@ function MapView() {
         iconAnchor: [size / 2, size / 2],
       });
       const marker = L.marker([f.lat, f.lng], { icon, zIndexOffset: sel ? 1000 : 0 })
-        .on("click", () => setSelectedFarm(f))
+        .on("click", () => setSelectedId(f.id))
         .addTo(layer);
       if (sel) {
         marker.bindTooltip(
@@ -2182,7 +2550,8 @@ function MapView() {
         );
       }
     });
-  }, [mapReady, visibleFarms, selectedFarm, allFarms]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, visibleFarms, selectedId, allFarms, farmInfo]);
 
   // 地区・フォロー絞り込み変更時に地図の表示範囲を合わせる
   useEffect(() => {
@@ -2203,22 +2572,30 @@ function MapView() {
 
   // 選択時に詳細パネルを画面内へスクロール
   useEffect(() => {
-    if (selectedFarm && detailRef.current) detailRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [selectedFarm]);
+    if (selectedId != null && detailRef.current) detailRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [selectedId]);
 
-  // 絞り込みで非表示になった農家の詳細は閉じる
+  // 絞り込み・削除で非表示になった農家の詳細は閉じる
   useEffect(() => {
-    if (selectedFarm && !visibleFarms.includes(selectedFarm)) setSelectedFarm(null);
-  }, [visibleFarms, selectedFarm]);
+    if (selectedId != null && !selectedFarm) setSelectedId(null);
+  }, [selectedId, selectedFarm]);
 
   const f = selectedFarm;
+  const fInfo = f ? infoOf(f) : null;
   const linkStyle = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, padding: "7px 12px", borderRadius: 5, textDecoration: "none", background: COLORS.panelAlt, color: COLORS.text, border: `1px solid ${COLORS.border}` };
+
+  const handleDelete = async () => {
+    if (!f) return;
+    if (!window.confirm(`「${f.name}」を削除しますか？この操作は取り消せません。`)) return;
+    const ok = await onDeleteFarm(f.id);
+    if (ok) setSelectedId(null);
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <style>{`.map-num-icon{background:none;border:none}.map-name-tip{background:#161B22;color:#E6EDF3;border:1px solid #2D333B;font-weight:600}.map-name-tip:before{display:none}`}</style>
-      <div style={{ fontSize: 12, color: COLORS.textDim }}>
-        試作版（読み取り専用）：データは{mapPinsData.snapshot}時点のスナップショットです。編集はスペース版で行ってください。
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <Btn variant="primary" onClick={() => setFarmForm({ initial: null })}><Plus size={14} /> 牧場を追加</Btn>
       </div>
 
       <Panel title="絞り込み">
@@ -2254,23 +2631,336 @@ function MapView() {
               <div style={{ fontWeight: 700, fontSize: 16 }}>{`No.${allFarms.indexOf(f) + 1} `}{f.name}</div>
               <div style={{ fontSize: 12, color: COLORS.textDim }}>{[f.zone, f.area].filter(Boolean).join(" / ")}</div>
             </div>
-            <button onClick={() => setSelectedFarm(null)} aria-label="閉じる" style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", padding: 2 }}><X size={16} /></button>
+            <button onClick={() => setSelectedId(null)} aria-label="閉じる" style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", padding: 2 }}><X size={16} /></button>
           </div>
-          <div style={{ fontSize: 13 }}><span style={{ color: COLORS.textDim }}>最終訪問：</span>{f.lastVisit || "未記録"}</div>
-          {f.followText && (
-            <div style={{ fontSize: 13, color: "#F08A8D" }}>
-              フォロー：{f.followText}{f.followDue ? `（期限 ${f.followDue}）` : ""}
+          <div style={{ fontSize: 13 }}><span style={{ color: COLORS.textDim }}>最終訪問：</span>{f.last_visit ? fmtDateFull(f.last_visit) : "未記録"}</div>
+          <div style={{ fontSize: 13 }}>
+            <span style={{ color: COLORS.textDim }}>フォロー：</span>
+            {fInfo.openTasks.length > 0 ? (
+              <ul style={{ margin: "2px 0 0", paddingLeft: 18, color: "#F08A8D" }}>
+                {fInfo.openTasks.map((t) => (
+                  <li key={t.id}>{t.title}{t.due_date ? `（期限 ${fmtDateFull(t.due_date)}）` : ""}</li>
+                ))}
+              </ul>
+            ) : f.follow_text ? (
+              <span style={{ color: "#F08A8D" }}>{f.follow_text}{f.follow_due ? `（期限 ${fmtDateFull(f.follow_due)}）` : ""}</span>
+            ) : (
+              <span>なし</span>
+            )}
+          </div>
+          {fInfo.stockAlerts.length > 0 && (
+            <div style={{ fontSize: 13 }}>
+              <span style={{ color: COLORS.textDim }}>在庫アラート：</span>
+              <ul style={{ margin: "2px 0 0", paddingLeft: 18, color: COLORS.amber }}>
+                {fInfo.stockAlerts.map((a) => <li key={a.id}>{a.text}</li>)}
+              </ul>
             </div>
           )}
-          {f.stockText && <div style={{ fontSize: 13, color: f.stockAlert ? COLORS.amber : COLORS.text }}><span style={{ color: COLORS.textDim }}>在庫：</span>{f.stockText}</div>}
-          {f.note && <div style={{ fontSize: 13 }}><span style={{ color: COLORS.textDim }}>メモ：</span>{f.note}</div>}
+          {f.note && <div style={{ fontSize: 13, whiteSpace: "pre-wrap" }}><span style={{ color: COLORS.textDim }}>メモ：</span>{f.note}</div>}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+            {f.diary_url && <a href={f.diary_url} target="_blank" rel="noreferrer" style={linkStyle}><ExternalLink size={13} /> 日報を開く</a>}
             <a href={`https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lng}`} target="_blank" rel="noreferrer" style={linkStyle}><MapPin size={13} /> Googleマップで開く</a>
             <a href={`https://www.google.com/maps/dir/?api=1&destination=${f.lat},${f.lng}`} target="_blank" rel="noreferrer" style={linkStyle}>経路</a>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+            <Btn variant="primary" onClick={() => onAddFollow(f.diary_name || f.name)}><Plus size={14} /> フォローを追加</Btn>
+            <Btn onClick={() => setFarmForm({ initial: f })}><Pencil size={13} /> 牧場を編集</Btn>
+            <Btn variant="danger" onClick={handleDelete}><Trash2 size={13} /> 牧場を削除</Btn>
           </div>
         </div>
       ) : (
         <Empty text="ピンをタップすると農家の詳細を表示します" />
+      )}
+
+      {farmForm && (
+        <FarmForm
+          initial={farmForm.initial}
+          onClose={() => setFarmForm(null)}
+          onSave={(payload) => (farmForm.initial ? onUpdateFarm(farmForm.initial.id, payload) : onAddFarm(payload))}
+        />
+      )}
+    </div>
+  );
+}
+
+// ===== フォロー: follow_tasks / follow_notes の一覧・編集 =====
+function TaskForm({ initial, visitFarms, onSave, onClose }) {
+  const isEdit = !!(initial && initial.id != null);
+  const linkedFarm = (customer) => (visitFarms || []).find((vf) => taskMatchesFarm({ customer }, vf));
+  const [customer, setCustomer] = useState(initial?.customer || "");
+  const [title, setTitle] = useState(initial?.title || "");
+  const [kind, setKind] = useState(initial?.kind || "normal");
+  const [category, setCategory] = useState(initial?.category || "");
+  const [item, setItem] = useState(initial?.item || "");
+  const [quantity, setQuantity] = useState(initial?.quantity || "");
+  const [source, setSource] = useState(initial?.source || "");
+  const [memo, setMemo] = useState(initial?.memo || "");
+  const [dueDate, setDueDate] = useState(initial?.due_date || "");
+  const [visitDate, setVisitDate] = useState(isEdit ? initial?.visit_date || "" : initial?.visit_date || todayStr());
+  const [area, setArea] = useState(() => {
+    if (isEdit) return initial?.area || "";
+    return initial?.area || linkedFarm(initial?.customer || "")?.area || "";
+  });
+  const [areaTouched, setAreaTouched] = useState(isEdit);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const customerOptions = useMemo(() => {
+    const set = new Set();
+    (visitFarms || []).forEach((vf) => { if (vf.name) set.add(vf.name); if (vf.diary_name) set.add(vf.diary_name); });
+    return [...set];
+  }, [visitFarms]);
+
+  const onCustomerChange = (v) => {
+    setCustomer(v);
+    if (!areaTouched) {
+      const farm = linkedFarm(v);
+      if (farm) setArea(farm.area || "");
+    }
+  };
+
+  const save = async () => {
+    if (!customer.trim()) { setMsg("訪問先を入力してください"); return; }
+    if (!title.trim()) { setMsg("タイトルは必須です"); return; }
+    const payload = {
+      customer: customer.trim(),
+      title: title.trim(),
+      kind,
+      category: category.trim() || null,
+      item: item.trim() || null,
+      quantity: String(quantity).trim() || null,
+      source: source.trim() || null,
+      memo: memo.trim() || null,
+      due_date: dueDate || null,
+      visit_date: visitDate || null,
+      area: area.trim() || null,
+    };
+    setBusy(true);
+    const ok = await onSave(payload);
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  const full = { ...inputStyle, width: "100%", boxSizing: "border-box" };
+  return (
+    <Overlay title={isEdit ? "フォローを編集" : "フォローを追加"} onClose={onClose}>
+      <Field label="訪問先（必須）">
+        <input list="fsg-follow-customers" value={customer} onChange={(e) => onCustomerChange(e.target.value)} style={full} />
+        <datalist id="fsg-follow-customers">
+          {customerOptions.map((n) => <option key={n} value={n} />)}
+        </datalist>
+      </Field>
+      <Field label="タイトル（必須）"><input value={title} onChange={(e) => setTitle(e.target.value)} style={full} /></Field>
+      <Field label="種別">
+        <select value={kind} onChange={(e) => setKind(e.target.value)} style={full}>
+          <option value="normal">通常</option>
+          <option value="delivery">配送</option>
+        </select>
+      </Field>
+      <Field label="カテゴリ"><input value={category} onChange={(e) => setCategory(e.target.value)} style={full} /></Field>
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 2 }}><Field label="品目"><input value={item} onChange={(e) => setItem(e.target.value)} style={full} /></Field></div>
+        <div style={{ flex: 1 }}><Field label="数量"><input value={quantity} onChange={(e) => setQuantity(e.target.value)} style={full} /></Field></div>
+      </div>
+      <Field label="仕入先"><input value={source} onChange={(e) => setSource(e.target.value)} style={full} /></Field>
+      <Field label="メモ"><textarea value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} style={{ ...full, resize: "vertical" }} /></Field>
+      <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ flex: 1 }}><Field label="期限"><input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} style={full} /></Field></div>
+        <div style={{ flex: 1 }}><Field label="訪問日"><input type="date" value={visitDate} onChange={(e) => setVisitDate(e.target.value)} style={full} /></Field></div>
+      </div>
+      <Field label="エリア"><input value={area} onChange={(e) => { setArea(e.target.value); setAreaTouched(true); }} style={full} /></Field>
+      {msg && <div style={{ fontSize: 12, color: COLORS.rust }}>{msg}</div>}
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
+        <Btn onClick={onClose}>キャンセル</Btn>
+        <Btn variant="primary" onClick={save} disabled={busy}>{busy ? "保存中..." : "保存"}</Btn>
+      </div>
+    </Overlay>
+  );
+}
+
+function TaskCard({ task, notes, onUpdate, onEdit, onDelete, onAddNote, onDeleteNote }) {
+  const [noteText, setNoteText] = useState("");
+  const stages = normalizeStages(task.stages);
+  const statusColor = TASK_STATUS_COLOR[task.status] || COLORS.gray;
+  const overdue = task.status !== "done" && task.due_date && task.due_date < todayStr();
+
+  const toggleStage = (i) => {
+    const next = stages.map((v, idx) => (idx === i ? !v : v));
+    onUpdate(task.id, { stages: next });
+  };
+  const submitNote = async () => {
+    const ok = await onAddNote(task.id, noteText);
+    if (ok) setNoteText("");
+  };
+  const handleDelete = () => {
+    if (!window.confirm(`「${task.title}」を削除しますか？メモも一緒に削除されます。`)) return;
+    onDelete(task.id);
+  };
+
+  return (
+    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "13px 14px", display: "flex", flexDirection: "column", gap: 6, opacity: task.status === "done" ? 0.75 : 1 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 12, color: COLORS.textDim }}>{task.customer}</div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>{task.title}</div>
+        </div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+          {task.kind === "delivery" && (
+            <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: COLORS.steel, color: "#fff" }}>配送</span>
+          )}
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, padding: "3px 8px", borderRadius: 3, border: `1px solid ${statusColor}`, color: statusColor, background: `${statusColor}1A` }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: statusColor }} />{TASK_STATUS_LABEL[task.status] || task.status}
+          </span>
+        </div>
+      </div>
+
+      {task.kind === "delivery" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ fontSize: 11, color: COLORS.textDim }}>段階</span>
+          {stages.map((on, i) => (
+            <button key={i} onClick={() => toggleStage(i)} title={`段階${i + 1}`} aria-label={`段階${i + 1}${on ? "（完了）" : ""}`} style={{ width: 18, height: 18, borderRadius: "50%", cursor: "pointer", padding: 0, border: `2px solid ${on ? COLORS.sage : COLORS.border}`, background: on ? COLORS.sage : "transparent" }} />
+          ))}
+        </div>
+      )}
+
+      {(task.due_date || task.item || task.quantity || task.category || task.source) && (
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 12, color: COLORS.textDim }}>
+          {task.due_date && <span style={{ color: overdue ? COLORS.rust : COLORS.text, fontWeight: overdue ? 700 : 400 }}>期限 {fmtDateFull(task.due_date)}</span>}
+          {task.category && <span>{task.category}</span>}
+          {(task.item || task.quantity) && <span>{[task.item, task.quantity].filter(Boolean).join(" × ")}</span>}
+          {task.source && <span>仕入先: {task.source}</span>}
+        </div>
+      )}
+      {task.memo && <div style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>{task.memo}</div>}
+      {task.notion_url && (
+        <a href={task.notion_url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: COLORS.steel, display: "inline-flex", alignItems: "center", gap: 4 }}><ExternalLink size={12} /> Notionで開く</a>
+      )}
+
+      <div style={{ borderTop: `1px solid ${COLORS.border}`, paddingTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+        {notes.map((n) => (
+          <div key={n.id} style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 12 }}>
+            <span style={{ color: COLORS.textDim, fontFamily: "'IBM Plex Mono', monospace", flexShrink: 0 }}>{n.created_at ? fmtDate(n.created_at) : ""}</span>
+            <span style={{ flex: 1, whiteSpace: "pre-wrap" }}>{n.text}</span>
+            <button onClick={() => { if (window.confirm("このメモを削除しますか？")) onDeleteNote(n.id); }} aria-label="メモを削除" style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", padding: 0 }}><X size={13} /></button>
+          </div>
+        ))}
+        <div style={{ display: "flex", gap: 6 }}>
+          <input value={noteText} onChange={(e) => setNoteText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) submitNote(); }} placeholder="メモを追加" style={{ ...inputStyle, flex: 1, minWidth: 0, fontSize: 12 }} />
+          <Btn onClick={submitNote} style={{ fontSize: 12, padding: "5px 10px" }}><Plus size={12} /> 追加</Btn>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        {TASK_STATUS.map(([key, label]) => {
+          const active = task.status === key;
+          const c = TASK_STATUS_COLOR[key];
+          return (
+            <button key={key} onClick={() => { if (!active) onUpdate(task.id, { status: key }); }} style={{ fontSize: 12, padding: "5px 10px", borderRadius: 4, cursor: active ? "default" : "pointer", background: active ? `${c}33` : "transparent", border: `1px solid ${active ? c : COLORS.border}`, color: active ? c : COLORS.textDim, fontWeight: active ? 700 : 400 }}>{label}</button>
+          );
+        })}
+        <span style={{ flex: 1 }} />
+        <Btn onClick={() => onEdit(task)} style={{ fontSize: 12, padding: "5px 10px" }}><Pencil size={12} /> 編集</Btn>
+        <Btn variant="danger" onClick={handleDelete} style={{ fontSize: 12, padding: "5px 10px" }}><Trash2 size={12} /> 削除</Btn>
+      </div>
+    </div>
+  );
+}
+
+function FollowView({ tasks, notes, visitFarms, draft, onConsumeDraft, onAddTask, onUpdateTask, onDeleteTask, onAddNote, onDeleteNote, onAddFarm }) {
+  const [taskForm, setTaskForm] = useState(null); // null | { initial }
+  const [farmForm, setFarmForm] = useState(null); // null | { initial }
+  const [showDone, setShowDone] = useState(false);
+
+  // マップから「フォローを追加」で来たらタスクフォームを customer 付きで開く
+  useEffect(() => {
+    if (!draft) return;
+    setTaskForm({ initial: { customer: draft.customer || "" } });
+    onConsumeDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
+
+  const notesByTask = useMemo(() => {
+    const m = new Map();
+    (notes || []).forEach((n) => {
+      if (!m.has(n.task_id)) m.set(n.task_id, []);
+      m.get(n.task_id).push(n);
+    });
+    return m;
+  }, [notes]);
+
+  const openTasks = useMemo(() => (tasks || []).filter(isOpenTask).sort(compareTasksByDue), [tasks]);
+  const doneTasks = useMemo(() => (tasks || []).filter((t) => !isOpenTask(t)).sort(compareTasksByDue), [tasks]);
+
+  // 未完了タスクの customer がどの牧場にも結びつかないものを customer 単位で集約
+  const unlinked = useMemo(() => {
+    const counts = new Map();
+    openTasks.forEach((t) => {
+      if ((visitFarms || []).some((vf) => taskMatchesFarm(t, vf))) return;
+      const key = t.customer || "";
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return [...counts.entries()].map(([customer, count]) => ({ customer, count }));
+  }, [openTasks, visitFarms]);
+
+  const cardProps = {
+    onUpdate: onUpdateTask,
+    onEdit: (t) => setTaskForm({ initial: t }),
+    onDelete: onDeleteTask,
+    onAddNote,
+    onDeleteNote,
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {unlinked.length > 0 && (
+        <Panel title="未連携の訪問先">
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {unlinked.map((u) => (
+              <div key={u.customer} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+                  <span style={{ fontWeight: 700 }}>{u.customer || "（訪問先なし）"}</span>
+                  <span style={{ color: COLORS.textDim, marginLeft: 6 }}>{u.count}件</span>
+                </div>
+                <Btn onClick={() => setFarmForm({ initial: { name: u.customer } })} style={{ fontSize: 12, padding: "5px 10px" }}><MapPin size={12} /> 牧場を登録</Btn>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <Btn variant="primary" onClick={() => setTaskForm({ initial: null })}><Plus size={14} /> フォローを追加</Btn>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {openTasks.length === 0 && <Empty text="未完了のフォローはありません" />}
+        {openTasks.map((t) => <TaskCard key={t.id} task={t} notes={notesByTask.get(t.id) || []} {...cardProps} />)}
+      </div>
+
+      {doneTasks.length > 0 && (
+        <div>
+          <button onClick={() => setShowDone((v) => !v)} style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", fontSize: 13, padding: 0, display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ display: "inline-block", transform: showDone ? "rotate(90deg)" : "none", transition: "transform .15s" }}>▶</span>
+            完了済み（{doneTasks.length}件）
+          </button>
+          {showDone && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+              {doneTasks.map((t) => <TaskCard key={t.id} task={t} notes={notesByTask.get(t.id) || []} {...cardProps} />)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {taskForm && (
+        <TaskForm
+          initial={taskForm.initial}
+          visitFarms={visitFarms}
+          onClose={() => setTaskForm(null)}
+          onSave={(payload) => (taskForm.initial && taskForm.initial.id != null ? onUpdateTask(taskForm.initial.id, payload) : onAddTask(payload))}
+        />
+      )}
+      {farmForm && (
+        <FarmForm initial={farmForm.initial} onClose={() => setFarmForm(null)} onSave={onAddFarm} />
       )}
     </div>
   );

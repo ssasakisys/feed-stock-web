@@ -328,7 +328,6 @@ function projectRemainingOnDate(stock, dateStr) {
 
 function qtyThresholdFor(product) {
   if (!product) return null;
-  if ((product.name || "").includes("セサミ")) return 1000;
   if (product.unit === "個") return 2;
   return null;
 }
@@ -468,6 +467,16 @@ function QtyAlertBadge({ qtyValue, unit }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "2px 6px", borderRadius: 3, border: `1px solid ${color}88`, color, background: `${color}14`, whiteSpace: "nowrap" }}>
       在庫わずか 残り約{Math.round(qtyValue)}{unit}
+    </span>
+  );
+}
+
+// セサミは「金曜連絡→翌週配送」運用のため、残量kgではなく切れるまでの日数でアラート（21日以内）
+function SesameAlertBadge({ daysLeft }) {
+  const color = COLORS.rust;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "2px 6px", borderRadius: 3, border: `1px solid ${color}88`, color, background: `${color}14`, whiteSpace: "nowrap" }}>
+      セサミ要確認 あと{Math.max(0, Math.floor(daysLeft))}日
     </span>
   );
 }
@@ -756,13 +765,16 @@ export default function App() {
       const qtyThreshold = qtyThresholdFor(product);
       const qtyValue = projectedRemaining != null ? projectedRemaining : (latest?.remaining ?? null);
       const qtyAlert = qtyThreshold != null && qtyValue != null && qtyValue <= qtyThreshold;
-      return { ...s, farmId: s.farm_id, productId: s.product_id, daysLeft, status, usage, stockoutDate, earliestStockoutDate, latest, projectedRemaining, trend, qtyThreshold, qtyValue, qtyAlert };
+      // セサミ：金曜連絡→翌週配送の最大14日＋使用量変動バッファ7日 = 21日以内でアラート
+      const isSesame = ((product && product.name) || "").includes("セサミ");
+      const sesameAlert = isSesame && daysLeft != null && daysLeft <= 21;
+      return { ...s, farmId: s.farm_id, productId: s.product_id, daysLeft, status, usage, stockoutDate, earliestStockoutDate, latest, projectedRemaining, trend, qtyThreshold, qtyValue, qtyAlert, isSesame, sesameAlert };
     });
   }, [data.stocks, data.products]);
 
   const sortedByUrgency = useMemo(() => {
     const rank = { critical: 0, warning: 1, unknown: 2, ok: 3 };
-    const rankOf = (s) => (s.qtyAlert ? Math.min(rank[s.status], rank.warning) : rank[s.status]);
+    const rankOf = (s) => (s.qtyAlert || s.sesameAlert ? Math.min(rank[s.status], rank.warning) : rank[s.status]);
     return [...enrichedStocks].sort((a, b) => {
       if (rankOf(a) !== rankOf(b)) return rankOf(a) - rankOf(b);
       if (a.daysLeft == null) return 1;
@@ -771,7 +783,7 @@ export default function App() {
     });
   }, [enrichedStocks]);
 
-  const alertItems = useMemo(() => sortedByUrgency.filter((s) => (s.daysLeft != null && s.daysLeft <= leadDays + 7) || s.qtyAlert), [sortedByUrgency, leadDays]);
+  const alertItems = useMemo(() => sortedByUrgency.filter((s) => (s.daysLeft != null && s.daysLeft <= leadDays + 7) || s.qtyAlert || s.sesameAlert), [sortedByUrgency, leadDays]);
 
   // 訪問先（visit_farms）ごとの派生情報: 未完了タスク・在庫アラート・フォロー有無
   const visitFarmInfo = useMemo(() => {
@@ -779,7 +791,7 @@ export default function App() {
     const productById = new Map((data.products || []).map((p) => [p.id, p]));
     const alertsByFarmName = new Map();
     enrichedStocks.forEach((s) => {
-      if (!(s.status === "critical" || s.status === "warning" || s.qtyAlert)) return;
+      if (!(s.status === "critical" || s.status === "warning" || s.qtyAlert || s.sesameAlert)) return;
       const fname = invFarmNameById.get(s.farmId);
       if (!fname) return;
       const p = productById.get(s.productId) || { name: "?", unit: "" };
@@ -788,7 +800,7 @@ export default function App() {
       else if (s.daysLeft != null) text = s.daysLeft <= 0 ? `${p.name} 在庫切れの見込み` : `${p.name} あと${Math.floor(s.daysLeft)}日`;
       else text = p.name;
       if (!alertsByFarmName.has(fname)) alertsByFarmName.set(fname, []);
-      alertsByFarmName.get(fname).push({ id: s.id, text, status: s.status, qtyAlert: s.qtyAlert });
+      alertsByFarmName.get(fname).push({ id: s.id, text, status: s.status, qtyAlert: s.qtyAlert, sesameAlert: s.sesameAlert });
     });
     const info = new Map();
     (data.visitFarms || []).forEach((vf) => {
@@ -1358,6 +1370,7 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
                 <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
                   <StatusBadge status={s.status} />
                   {s.qtyAlert && <QtyAlertBadge qtyValue={s.qtyValue} unit={productInfo(s.productId).unit} />}
+                  {s.sesameAlert && <SesameAlertBadge daysLeft={s.daysLeft} />}
                   <TrendBadge trend={s.trend} />
                   {needsThisWeekIds.has(s.id) && (
                     <span style={{ fontSize: 10, fontWeight: 600, color: COLORS.amber, border: `1px solid ${COLORS.amber}77`, borderRadius: 3, padding: "2px 6px", background: `${COLORS.amber}14`, whiteSpace: "nowrap" }}>今週配達</span>
@@ -1770,6 +1783,7 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
           <StatusBadge status={stock.status} />
           {stock.qtyAlert && <QtyAlertBadge qtyValue={stock.qtyValue} unit={product.unit} />}
+          {stock.sesameAlert && <SesameAlertBadge daysLeft={stock.daysLeft} />}
           <TrendBadge trend={stock.trend} />
         </div>
       </div>

@@ -764,7 +764,9 @@ export default function App() {
       const product = data.products.find((p) => p.id === s.product_id);
       const qtyThreshold = qtyThresholdFor(product);
       const qtyValue = projectedRemaining != null ? projectedRemaining : (latest?.remaining ?? null);
-      const qtyAlert = qtyThreshold != null && qtyValue != null && qtyValue <= qtyThreshold;
+      // 個数商品：今の残数ではなく「14日後の予想残量（予定納品込み）が2個以下」でアラート。持って行く頃に0個になるのを防ぐバッファ
+      const projected14 = qtyThreshold != null ? projectRemainingOnDate(s, addDaysStr(todayStr(), 14)) : null;
+      const qtyAlert = qtyThreshold != null && projected14 != null && projected14 <= qtyThreshold;
       // セサミ：金曜連絡→翌週配送の最大14日＋使用量変動バッファ7日 = 21日以内でアラート
       const isSesame = ((product && product.name) || "").includes("セサミ");
       const sesameAlert = isSesame && daysLeft != null && daysLeft <= 21;

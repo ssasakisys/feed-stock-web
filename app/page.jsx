@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  LineChart, Line, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceDot, Legend,
 } from "recharts";
 import {
@@ -1837,27 +1837,25 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
       )}
       {forecastDays.length > 0 && (
         <Panel title="日別の予想残量（14日分）">
-          <table>
-            <thead><tr><th>日付</th><th>予想残量</th><th></th></tr></thead>
-            <tbody>
-              {forecastDays.map((r, idx) => {
-                const isOut = r.proj != null && r.proj <= 0;
-                return (
-                  <tr key={r.date}>
-                    <td>{fmtDateWeekday(r.date)}{idx === 0 ? "（今日）" : ""}</td>
-                    <td style={{ fontFamily: "'IBM Plex Mono', monospace", color: isOut ? COLORS.rust : undefined, fontWeight: isOut ? 700 : undefined }}>
-                      {r.proj == null ? "―" : `${Math.round(r.proj * 10) / 10}${product.unit}`}
-                      {r.deliveryQty > 0 && r.proj != null ? ` → ${Math.round((r.proj + r.deliveryQty) * 10) / 10}${product.unit}` : ""}
-                    </td>
-                    <td>
-                      {r.deliveryQty > 0 && <span style={{ color: COLORS.sage, fontSize: 12 }}>納品予定 +{r.deliveryQty}{product.unit}</span>}
-                      {idx === firstOutIdx && <span style={{ color: COLORS.rust, fontSize: 12, fontWeight: 700 }}>切れ</span>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div style={{ height: 190 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={forecastDays.map((r) => ({ ...r, label: `${new Date(r.date).getDate()}(${WEEKDAY_LABELS[new Date(r.date).getDay()]})`, fullDate: fmtDateWeekday(r.date) }))}>
+                <CartesianGrid stroke={COLORS.border} strokeDasharray="3 3" />
+                <XAxis dataKey="label" stroke={COLORS.textDim} tick={{ fontSize: 9 }} interval={0} />
+                <YAxis stroke={COLORS.textDim} tick={{ fontSize: 11 }} />
+                <Tooltip contentStyle={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, fontSize: 12 }} formatter={(value, name, props) => { const p = (props && props.payload) || {}; return [`${value}${product.unit}${p.deliveryQty > 0 ? `（納品予定 +${p.deliveryQty}${product.unit}）` : ""}`, "予想残量"]; }} labelFormatter={(label, payload) => (payload && payload[0] ? payload[0].payload.fullDate : label)} />
+                <Bar dataKey="proj" name="予想残量" radius={[3, 3, 0, 0]}>
+                  {forecastDays.map((r) => (
+                    <Cell key={r.date} fill={r.deliveryQty > 0 ? COLORS.sage : productColor(product.name)} fillOpacity={r.proj != null && r.proj <= 0 ? 0.25 : 0.9} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 6 }}>
+            緑のバーは納品予定日（残量への反映は翌日から）。バーの高さがその日の朝時点の予想残量。
+            {firstOutIdx >= 0 && <span style={{ color: COLORS.rust, fontWeight: 700 }}> {fmtDateWeekday(forecastDays[firstOutIdx].date)}に在庫が切れる見込み。</span>}
+          </div>
         </Panel>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>

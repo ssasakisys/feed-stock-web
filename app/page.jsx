@@ -1762,6 +1762,15 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
     .sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0))
     .map(({ date, actual, forecast }) => ({ date, actual, forecast }));
 
+  // 日別の予想残量（今日から14日分）。使用量が算出できない場合は出さない
+  const forecastDays = stock.usage?.value ? Array.from({ length: 14 }, (_, i) => {
+    const d = addDaysStr(today, i);
+    const proj = projectRemainingOnDate(stock, d);
+    const deliveryQty = (stock.planned_deliveries || []).filter((pd) => pd.date === d).reduce((sum, pd) => sum + (Number(pd.quantity) || 0), 0);
+    return { date: d, proj, deliveryQty };
+  }) : [];
+  const firstOutIdx = forecastDays.findIndex((r) => r.proj != null && r.proj <= 0);
+
   const submitLog = () => { if (remaining === "" || isNaN(Number(remaining))) return; onAddLog(stock.id, date, remaining); setRemaining(""); };
   const submitManual = () => onUpdateManual(stock.id, useManual, manualInput === "" ? null : Number(manualInput));
 
@@ -1825,6 +1834,31 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
             </ResponsiveContainer>
           </div>
         </div>
+      )}
+      {forecastDays.length > 0 && (
+        <Panel title="日別の予想残量（14日分）">
+          <table>
+            <thead><tr><th>日付</th><th>予想残量</th><th></th></tr></thead>
+            <tbody>
+              {forecastDays.map((r, idx) => {
+                const isOut = r.proj != null && r.proj <= 0;
+                return (
+                  <tr key={r.date}>
+                    <td>{fmtDateWeekday(r.date)}{idx === 0 ? "（今日）" : ""}</td>
+                    <td style={{ fontFamily: "'IBM Plex Mono', monospace", color: isOut ? COLORS.rust : undefined, fontWeight: isOut ? 700 : undefined }}>
+                      {r.proj == null ? "―" : `${Math.round(r.proj * 10) / 10}${product.unit}`}
+                      {r.deliveryQty > 0 && r.proj != null ? ` → ${Math.round((r.proj + r.deliveryQty) * 10) / 10}${product.unit}` : ""}
+                    </td>
+                    <td>
+                      {r.deliveryQty > 0 && <span style={{ color: COLORS.sage, fontSize: 12 }}>納品予定 +{r.deliveryQty}{product.unit}</span>}
+                      {idx === firstOutIdx && <span style={{ color: COLORS.rust, fontSize: 12, fontWeight: 700 }}>切れ</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Panel>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <Panel title="残数を記録する">

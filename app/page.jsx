@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  LineChart, Line, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip,
+  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceDot, Legend,
 } from "recharts";
 import {
@@ -1749,6 +1749,14 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
   const today = todayStr();
   const recentLogs = logs.filter((l) => daysBetween(l.date, today) <= 90);
   const chartLogs = chartRange === "90d" && recentLogs.length >= 2 ? recentLogs : logs;
+  // 日別の予想残量（今日から14日分）。折れ線グラフの予測線を日刻みにするため先に計算する。使用量が算出できない場合は空
+  const forecastDays = stock.usage?.value ? Array.from({ length: 14 }, (_, i) => {
+    const d = addDaysStr(today, i);
+    const proj = projectRemainingOnDate(stock, d);
+    const deliveryQty = (stock.planned_deliveries || []).filter((pd) => pd.date === d).reduce((sum, pd) => sum + (Number(pd.quantity) || 0), 0);
+    return { date: d, proj, deliveryQty };
+  }) : [];
+
   const chartRows = {};
   const chartRow = (iso) => (chartRows[iso] = chartRows[iso] || { iso, date: fmtDate(iso), actual: null, forecast: null });
   chartLogs.forEach((l) => { chartRow(l.date).actual = l.remaining; });
@@ -1757,19 +1765,11 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
     chartRow(lastChartLog.date).forecast = lastChartLog.remaining;
     if (projectedToday != null && today > lastChartLog.date) chartRow(today).forecast = projectedToday;
   }
+  forecastDays.forEach((r) => { if (r.proj != null) chartRow(r.date).forecast = Math.round(r.proj * 10) / 10; });
   if (stock.stockoutDate) chartRow(stock.stockoutDate).forecast = 0;
   const chartData = Object.values(chartRows)
     .sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0))
     .map(({ date, actual, forecast }) => ({ date, actual, forecast }));
-
-  // 日別の予想残量（今日から14日分）。使用量が算出できない場合は出さない
-  const forecastDays = stock.usage?.value ? Array.from({ length: 14 }, (_, i) => {
-    const d = addDaysStr(today, i);
-    const proj = projectRemainingOnDate(stock, d);
-    const deliveryQty = (stock.planned_deliveries || []).filter((pd) => pd.date === d).reduce((sum, pd) => sum + (Number(pd.quantity) || 0), 0);
-    return { date: d, proj, deliveryQty };
-  }) : [];
-  const firstOutIdx = forecastDays.findIndex((r) => r.proj != null && r.proj <= 0);
 
   const submitLog = () => { if (remaining === "" || isNaN(Number(remaining))) return; onAddLog(stock.id, date, remaining); setRemaining(""); };
   const submitManual = () => onUpdateManual(stock.id, useManual, manualInput === "" ? null : Number(manualInput));
@@ -1828,35 +1828,13 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
                 <Tooltip contentStyle={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, fontSize: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Line type="monotone" dataKey="actual" name="実績" stroke={productColor(product.name)} strokeWidth={2} dot={{ r: 3 }} connectNulls />
-                <Line type="monotone" dataKey="forecast" name="予測" stroke={STATUS_COLOR[stock.status]} strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls />
+                <Line type="monotone" dataKey="forecast" name="予測" stroke={STATUS_COLOR[stock.status]} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 2 }} connectNulls />
                 {stock.stockoutDate && <ReferenceDot x={fmtDate(stock.stockoutDate)} y={0} r={5} fill={COLORS.rust} stroke="none" />}
+                {(stock.planned_deliveries || []).filter((d) => d.date >= today && d.date <= addDaysStr(today, 13)).map((d) => { const y = projectRemainingOnDate(stock, d.date); return y == null ? null : <ReferenceDot key={d.id || d.date} x={fmtDate(d.date)} y={Math.round(y * 10) / 10} r={4} fill={COLORS.sage} stroke="none" />; })}
               </LineChart>
             </ResponsiveContainer>
           </div>
         </div>
-      )}
-      {forecastDays.length > 0 && (
-        <Panel title="日別の予想残量（14日分）">
-          <div style={{ height: 190 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={forecastDays.map((r) => ({ ...r, label: `${new Date(r.date).getDate()}(${WEEKDAY_LABELS[new Date(r.date).getDay()]})`, fullDate: fmtDateWeekday(r.date) }))}>
-                <CartesianGrid stroke={COLORS.border} strokeDasharray="3 3" />
-                <XAxis dataKey="label" stroke={COLORS.textDim} tick={{ fontSize: 9 }} interval={0} />
-                <YAxis stroke={COLORS.textDim} tick={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, fontSize: 12 }} formatter={(value, name, props) => { const p = (props && props.payload) || {}; return [`${value}${product.unit}${p.deliveryQty > 0 ? `（納品予定 +${p.deliveryQty}${product.unit}）` : ""}`, "予想残量"]; }} labelFormatter={(label, payload) => (payload && payload[0] ? payload[0].payload.fullDate : label)} />
-                <Bar dataKey="proj" name="予想残量" radius={[3, 3, 0, 0]}>
-                  {forecastDays.map((r) => (
-                    <Cell key={r.date} fill={r.deliveryQty > 0 ? COLORS.sage : productColor(product.name)} fillOpacity={r.proj != null && r.proj <= 0 ? 0.25 : 0.9} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 6 }}>
-            緑のバーは納品予定日（残量への反映は翌日から）。バーの高さがその日の朝時点の予想残量。
-            {firstOutIdx >= 0 && <span style={{ color: COLORS.rust, fontWeight: 700 }}> {fmtDateWeekday(forecastDays[firstOutIdx].date)}に在庫が切れる見込み。</span>}
-          </div>
-        </Panel>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         <Panel title="残数を記録する">

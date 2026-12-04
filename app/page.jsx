@@ -12,6 +12,7 @@ import {
   ClipboardList, Pencil, ExternalLink,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
+import deliveryWeekdays from "./delivery-weekdays.json";
 
 // 簡易パスコード保護: Vercelの環境変数 NEXT_PUBLIC_APP_PASSCODE が設定されている場合のみ有効。
 // 未設定なら従来どおり素通りする。あくまで簡易的な抑止であり、本格的な認証ではない。
@@ -467,6 +468,25 @@ function QtyAlertBadge({ qtyValue, unit }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "2px 6px", borderRadius: 3, border: `1px solid ${color}88`, color, background: `${color}14`, whiteSpace: "nowrap" }}>
       在庫わずか 残り約{Math.round(qtyValue)}{unit}
+    </span>
+  );
+}
+
+// 配達曜日パターン（売上日報の配達実績から集計）。JSONの曜日番号は月=0、WEEKDAY_LABELS は日=0 なので +1 して引く。
+const DELIVERY_BASIS_LABEL = { sesame: "セサミ実績", all: "納品実績", region: "地域の実績" };
+function DeliveryWeekdayChips({ name }) {
+  const entry = name ? deliveryWeekdays[name] : null;
+  if (!entry || !Array.isArray(entry.days) || entry.days.length === 0) return null;
+  const color = COLORS.sage;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap", verticalAlign: "middle" }}>
+      <span style={{ fontSize: 10, color: COLORS.textDim, whiteSpace: "nowrap" }}>配達曜日</span>
+      {entry.days.map((d) => (
+        <span key={d} style={{ display: "inline-flex", alignItems: "center", fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "2px 6px", borderRadius: 3, border: `1px solid ${color}88`, color, background: `${color}14`, whiteSpace: "nowrap" }}>
+          {WEEKDAY_LABELS[(d + 1) % 7]}
+        </span>
+      ))}
+      {DELIVERY_BASIS_LABEL[entry.basis] && <span style={{ fontSize: 9, color: COLORS.textDim, whiteSpace: "nowrap" }}>{DELIVERY_BASIS_LABEL[entry.basis]}</span>}
     </span>
   );
 }
@@ -1576,6 +1596,7 @@ function WeeklyPlanView({ enrichedStocks, farms, productInfo, onUpdateVisitDate,
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
                     <StatusBadge status={s.status} />
                     <span style={{ fontWeight: 600, fontSize: 13 }}>{farm?.name || "?"}{farm?.region ? `（${farm.region}）` : ""}</span>
+                    <DeliveryWeekdayChips name={farm?.name} />
                     <ProductChip name={product.name} />
                     <span style={{ color: COLORS.textDim }}>本日予想 {s.projectedRemaining != null ? `${Math.round(s.projectedRemaining)}${product.unit}` : "―"} ／ 切れ予測 {fmtDateFull(s.stockoutDate)}</span>
                     {s.latest && <span style={{ fontSize: 11, color: daysSinceRecord >= 14 ? COLORS.amber : COLORS.textDim }}>最終記録 {fmtDate(s.latest.date)}{daysSinceRecord > 0 ? `（${daysSinceRecord}日前）` : ""}{daysSinceRecord >= 14 ? " ← 要確認" : ""}</span>}
@@ -1604,6 +1625,7 @@ function WeeklyPlanView({ enrichedStocks, farms, productInfo, onUpdateVisitDate,
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
                     <StatusBadge status={s.status} />
                     <span style={{ fontWeight: 600, fontSize: 13 }}>{farm?.name || "?"}{farm?.region ? `（${farm.region}）` : ""}</span>
+                    <DeliveryWeekdayChips name={farm?.name} />
                     <ProductChip name={product.name} />
                     <span style={{ color: COLORS.textDim }}>本日予想 {s.projectedRemaining != null ? `${Math.round(s.projectedRemaining)}${product.unit}` : "―"} ／ 切れ予測 {s.stockoutDate ? fmtDateFull(s.stockoutDate) : "―"}</span>
                     {s.earliestStockoutDate && s.stockoutDate && s.earliestStockoutDate < s.stockoutDate && <span style={{ fontSize: 11, color: COLORS.amber }}>速いペースだと {fmtDateFull(s.earliestStockoutDate)}</span>}
@@ -1636,6 +1658,7 @@ function WeeklyPlanView({ enrichedStocks, farms, productInfo, onUpdateVisitDate,
                     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12 }}>
                       <StatusBadge status={s.status} />
                       <span style={{ fontWeight: 600, fontSize: 13 }}>{farm?.name || "?"}{farm?.region ? `（${farm.region}）` : ""}</span>
+                      <DeliveryWeekdayChips name={farm?.name} />
                       <ProductChip name={product.name} />
                       <span style={{ color: COLORS.textDim }}>本日予想 {s.projectedRemaining != null ? `${Math.round(s.projectedRemaining)}${product.unit}` : "―"} ／ 切れ予測 {fmtDateFull(s.stockoutDate)} ／ 1日 {s.usage.value ? s.usage.value.toFixed(2) : "―"}{product.unit}</span>
                       {upcoming && <span style={{ fontSize: 10, color: COLORS.steel, border: `1px solid ${COLORS.steel}77`, borderRadius: 3, padding: "2px 6px", whiteSpace: "nowrap" }}>{fmtDate(upcoming.date)}に納品予定あり</span>}
@@ -1691,6 +1714,7 @@ function WeeklyPlanView({ enrichedStocks, farms, productInfo, onUpdateVisitDate,
                 <div key={farmId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", background: COLORS.panelAlt, borderRadius: 6, flexWrap: "wrap" }}>
                   <StatusBadge status={worstStatus} />
                   <div style={{ fontWeight: 600, fontSize: 13, minWidth: 110 }}>{farm.name}</div>
+                  <DeliveryWeekdayChips name={farm.name} />
                   <div style={{ fontSize: 11, color: COLORS.textDim, flex: 1 }}>
                     {items.map((i, idx) => (<span key={i.id}>{idx > 0 && " "}<ProductChip name={productInfo(i.productId).name} /></span>))}
                     {earliestStockout && ` ／ 予測: ${fmtDateFull(earliestStockout)}`}
@@ -1789,6 +1813,7 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
       <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <div>
           <div style={{ fontSize: 12, color: COLORS.textDim }}>{farmName}</div>
+          <DeliveryWeekdayChips name={farmName} />
           <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 24, fontWeight: 600 }}><ProductChip name={product.name} large /></div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>

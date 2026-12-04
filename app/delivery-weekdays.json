@@ -1,0 +1,448 @@
+{
+ "(有)金丸牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "Green Field": {
+  "basis": "all",
+  "days": [
+   1,
+   4
+  ]
+ },
+ "i-ふぁーむ（岩谷牧場）": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "iふぁーむ": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "きたふじ牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "ブルーフィッシュ": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "㈱ファーム豊里": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "㈲ミックランデーリィ": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "㈲北藤ファーム": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "㈲手塚畜産": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "㈲未瑠来ファーム": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "㈲高橋牧場": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "三木牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "上森牧場": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "中川精一": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "久保昌弘": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "五十嵐浩二牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "今井輝彦": {
+  "basis": "sesame",
+  "days": [
+   2
+  ]
+ },
+ "光地園牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "前田牧場": {
+  "basis": "sesame",
+  "days": [
+   2
+  ]
+ },
+ "加藤太郎": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "吉田智貴牧場（Happy-Line)": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "吉田牧場": {
+  "basis": "all",
+  "days": [
+   4
+  ]
+ },
+ "坂本周太郎": {
+  "basis": "sesame",
+  "days": [
+   2,
+   4,
+   5
+  ]
+ },
+ "坂根牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "堀川拓矢": {
+  "basis": "all",
+  "days": [
+   2,
+   4
+  ]
+ },
+ "多田牧場 ミルキーハウス / ㈲メニーフィールド": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "夢がいっぱい牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "大道亮輔": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "大道欣美": {
+  "basis": "sesame",
+  "days": [
+   1
+  ]
+ },
+ "大道農場": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "太田牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "小田牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "尾崎牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "山川牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "山田貴赦牧場": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "山田邦彦": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "布谷牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "平尾進": {
+  "basis": "all",
+  "days": [
+   4
+  ]
+ },
+ "成田芳樹": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "斉藤牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "斎藤牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "曽我部辰哉": {
+  "basis": "sesame",
+  "days": [
+   1
+  ]
+ },
+ "有働仁": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "朝日牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "朝日牧場㈱": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "木村牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "杉本文也": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "杉本牧場": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "村上匡由": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "村上牧場": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "森由紀子": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "森金蔵": {
+  "basis": "sesame",
+  "days": [
+   1
+  ]
+ },
+ "浜野牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "牧田牧場": {
+  "basis": "all",
+  "days": [
+   2,
+   4
+  ]
+ },
+ "猪狩大輔": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "田中陽一": {
+  "basis": "all",
+  "days": [
+   1,
+   2
+  ]
+ },
+ "石井牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "石川牧場": {
+  "basis": "region",
+  "days": [
+   3
+  ]
+ },
+ "石田航大": {
+  "basis": "all",
+  "days": [
+   0,
+   3
+  ]
+ },
+ "竹田全": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "舟根農場（忍徳）": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "西川徳男": {
+  "basis": "sesame",
+  "days": [
+   3
+  ]
+ },
+ "金丸寛貴": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "金丸牧場": {
+  "basis": "sesame",
+  "days": [
+   2
+  ]
+ },
+ "金丸牧場（尾田）": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "金丸牧場（相川）": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "金丸祥吾": {
+  "basis": "sesame",
+  "days": [
+   2
+  ]
+ },
+ "鈴木敏文": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ },
+ "香田牧場": {
+  "basis": "sesame",
+  "days": [
+   2
+  ]
+ },
+ "高木俊樹": {
+  "basis": "region",
+  "days": [
+   1
+  ]
+ },
+ "高木智弘": {
+  "basis": "all",
+  "days": [
+   0,
+   2
+  ]
+ },
+ "𠮷田牧場": {
+  "basis": "region",
+  "days": [
+   2
+  ]
+ }
+}

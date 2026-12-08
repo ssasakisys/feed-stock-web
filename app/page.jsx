@@ -1961,6 +1961,8 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
   const [dragOverRegion, setDragOverRegion] = useState(null);
+  const [farmQuery, setFarmQuery] = useState("");
+  const [sortMode, setSortMode] = useState("region"); // "region"（地域順）| "urgency"（緊急度順）
 
   const grouped = useMemo(() => {
     const map = new Map();
@@ -1973,6 +1975,39 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
     const regions = Array.from(map.keys()).sort((a, b) => (a === "地域未設定" ? 1 : b === "地域未設定" ? -1 : a.localeCompare(b, "ja")));
     return regions.map((region) => ({ region, farms: map.get(region) }));
   }, [data.farms]);
+
+  // 残日数の短い順、算出不可（null）は最後
+  const compareDaysLeft = (a, b) => {
+    if (a == null && b == null) return 0;
+    if (a == null) return 1;
+    if (b == null) return -1;
+    return a - b;
+  };
+
+  // 農家ごとの在庫アイテム（残日数順）と、最短残日数のアイテム
+  const farmItemsMap = useMemo(() => {
+    const map = new Map();
+    data.farms.forEach((f) => {
+      const items = enrichedStocks.filter((s) => s.farmId === f.id).sort((a, b) => compareDaysLeft(a.daysLeft, b.daysLeft));
+      const minItem = items.find((s) => s.daysLeft != null) || null;
+      map.set(f.id, { items, minItem });
+    });
+    return map;
+  }, [data.farms, enrichedStocks]);
+
+  const q = farmQuery.trim();
+  const matchesQuery = (f) => !q || (f.name || "").includes(q);
+
+  // 地域順：一致のない地域グループは隠す（絞り込み時のみ）
+  const visibleGroups = grouped
+    .map((g) => ({ ...g, farms: g.farms.filter(matchesQuery) }))
+    .filter((g) => !q || g.farms.length > 0);
+
+  // 緊急度順：地域グループを外し、最短残日数の短い順（算出不可は最後）
+  const urgencyFarms = grouped
+    .flatMap((g) => g.farms)
+    .filter(matchesQuery)
+    .sort((a, b) => compareDaysLeft(farmItemsMap.get(a.id)?.minItem?.daysLeft ?? null, farmItemsMap.get(b.id)?.minItem?.daysLeft ?? null));
 
   const toActualRegion = (regionKey) => (regionKey === "地域未設定" ? "" : regionKey);
   const resetDrag = () => { setDraggedId(null); setDragOverId(null); setDragOverRegion(null); };
@@ -1988,6 +2023,120 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
     resetDrag();
   };
 
+  const sortBtnStyle = (active) => ({ background: active ? `${COLORS.steel}22` : "transparent", border: `1px solid ${active ? COLORS.steel : COLORS.border}`, color: active ? COLORS.steel : COLORS.textDim, borderRadius: 5, padding: "6px 10px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" });
+
+  const renderFarmCard = (f, { draggable, showRegion }) => {
+    const { items, minItem } = farmItemsMap.get(f.id) || { items: [], minItem: null };
+    const open = openFarmId === f.id;
+    const isDragOver = draggable && dragOverId === f.id && draggedId !== f.id;
+    const regionLabel = (f.region || "").trim() || "地域未設定";
+    return (
+      <div key={f.id} data-farm-id={draggable ? f.id : undefined} style={{ background: COLORS.panel, border: `1px solid ${isDragOver ? COLORS.steel : COLORS.border}`, borderRadius: 7, padding: 14, opacity: draggable && draggedId === f.id ? 0.4 : 1, transition: "border-color .1s, opacity .1s" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {draggable && (
+              <span
+                onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDraggedId(f.id); }}
+                onPointerMove={(e) => {
+                  if (draggedId !== f.id) return;
+                  const el = document.elementFromPoint(e.clientX, e.clientY);
+                  const rowEl = el?.closest("[data-farm-id]");
+                  if (rowEl) {
+                    const overId = rowEl.getAttribute("data-farm-id");
+                    setDragOverId((cur) => (cur === overId ? cur : overId));
+                    setDragOverRegion(null);
+                  } else {
+                    const regionEl = el?.closest("[data-region]");
+                    if (regionEl) {
+                      const overRegion = regionEl.getAttribute("data-region");
+                      setDragOverRegion((cur) => (cur === overRegion ? cur : overRegion));
+                      setDragOverId(null);
+                    }
+                  }
+                }}
+                onPointerUp={(e) => { e.currentTarget.releasePointerCapture(e.pointerId); performDrop(); }}
+                onPointerCancel={resetDrag}
+                style={{ cursor: "grab", color: COLORS.textDim, display: "flex", touchAction: "none" }}
+              >
+                <GripVertical size={15} />
+              </span>
+            )}
+            <div onClick={() => setOpenFarmId(open ? null : f.id)} style={{ cursor: "pointer" }}>
+              {showRegion && <div style={{ fontSize: 10, color: COLORS.textDim, marginBottom: 2 }}>{regionLabel}</div>}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 600, fontSize: 14 }}>{f.name} <span style={{ color: COLORS.textDim, fontSize: 12, fontWeight: 400 }}>（{items.length}品目）</span></span>
+                <DeliveryWeekdayChips name={f.name} />
+                {minItem && (
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, fontWeight: 600, color: STATUS_COLOR[minItem.status], whiteSpace: "nowrap" }}>
+                    最短 あと{Math.floor(minItem.daysLeft)}日
+                  </span>
+                )}
+              </div>
+              {f.note && <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 2 }}>{f.note}</div>}
+              {(() => {
+                const earliestStockout = items.map((i) => i.stockoutDate).filter(Boolean).sort()[0];
+                const hasCritical = items.some((i) => i.status === "critical" || i.status === "warning");
+                if (f.next_visit_date) {
+                  const mismatch = earliestStockout && earliestStockout < f.next_visit_date;
+                  return (
+                    <div style={{ fontSize: 11, marginTop: 2, color: mismatch ? COLORS.rust : COLORS.textDim, display: "flex", alignItems: "center", gap: 4 }}>
+                      <CalendarCheck size={11} /> 次回訪問: {fmtDateFull(f.next_visit_date)}{mismatch && " (訪問予定より先に在庫切れの可能性)"}
+                    </div>
+                  );
+                }
+                if (hasCritical) return (<div style={{ fontSize: 11, marginTop: 2, color: COLORS.amber }}>訪問予定日が未設定です</div>);
+                return null;
+              })()}
+            </div>
+          </div>
+          <Btn variant="danger" onClick={() => { if (confirm(`${f.name} を削除しますか？関連する在庫データも削除されます。`)) onDeleteFarm(f.id); }}><Trash2 size={13} /></Btn>
+        </div>
+
+        {items.length > 0 && (
+          <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+            {items.map((s) => {
+              const p = data.products.find((pp) => pp.id === s.productId);
+              const unit = p?.unit || "";
+              const remaining = s.projectedRemaining != null ? Math.round(s.projectedRemaining) : (s.latest ? s.latest.remaining : null);
+              const color = STATUS_COLOR[s.status];
+              return (
+                <div key={s.id} onClick={() => onSelect(s.id)} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, padding: "6px 8px", borderRadius: 5, background: "#11151B", cursor: "pointer", flexWrap: "wrap" }}>
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: color, flexShrink: 0 }} />
+                  <div style={{ width: 110 }}><ProductChip name={p?.name || "?"} /></div>
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, color: COLORS.text, whiteSpace: "nowrap" }}>{remaining != null ? `${remaining}${unit}` : "―"}</span>
+                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, color, whiteSpace: "nowrap" }}>{s.daysLeft != null ? `あと${Math.floor(s.daysLeft)}日` : "算出不可"}</span>
+                  {s.sesameAlert && <SesameAlertBadge daysLeft={s.daysLeft} />}
+                  {s.qtyAlert && <QtyAlertBadge qtyValue={s.qtyValue} unit={unit} />}
+                  <span style={{ flex: 1 }} />
+                  <button onClick={(e) => { e.stopPropagation(); onSelect(s.id); }} style={{ background: "transparent", border: "none", color: COLORS.steel, cursor: "pointer", fontSize: 12 }}>詳細</button>
+                  <button onClick={(e) => { e.stopPropagation(); onDeleteStock(s.id); }} style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer" }}><X size={13} /></button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {open && (
+          <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Field label="次回訪問予定日"><input type="date" value={f.next_visit_date || ""} onChange={(e) => onUpdateVisitDate(f.id, e.target.value)} style={{ ...inputStyle, width: 160 }} /></Field>
+              {f.next_visit_date && (<button onClick={() => onUpdateVisitDate(f.id, "")} style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", fontSize: 12, marginTop: 16 }}>クリア</button>)}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+              <select value={productSel} onChange={(e) => setProductSel(e.target.value)} style={{ ...inputStyle, flex: 1 }}>
+                <option value="">商品を選択して追加...</option>
+                {data.products.filter((p) => !items.some((i) => i.productId === p.id)).map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
+              </select>
+              <input type="number" placeholder="初期残数(任意)" value={initRemaining} onChange={(e) => setInitRemaining(e.target.value)} style={{ ...inputStyle, width: 130 }} />
+              <input type="date" value={initDate} onChange={(e) => setInitDate(e.target.value)} style={{ ...inputStyle, width: 140 }} />
+              <Btn variant="primary" onClick={() => { onAddStock(f.id, productSel, initRemaining, initDate); setProductSel(""); setInitRemaining(""); setInitDate(todayStr()); }}><Plus size={13} /> 割当</Btn>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <Panel title="農家を追加">
@@ -1998,9 +2147,20 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
         </div>
       </Panel>
 
+      {data.farms.length > 0 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input value={farmQuery} onChange={(e) => setFarmQuery(e.target.value)} placeholder="農家名で絞り込み" style={{ ...inputStyle, flex: 1, minWidth: 160 }} />
+          <div style={{ display: "flex", gap: 4 }}>
+            <button onClick={() => setSortMode("region")} style={sortBtnStyle(sortMode === "region")}>地域順</button>
+            <button onClick={() => { resetDrag(); setSortMode("urgency"); }} style={sortBtnStyle(sortMode === "urgency")}>緊急度順</button>
+          </div>
+        </div>
+      )}
+
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {data.farms.length === 0 && <Empty text="農家が登録されていません" />}
-        {grouped.map(({ region, farms }) => {
+        {data.farms.length > 0 && q && (sortMode === "region" ? visibleGroups.length === 0 : urgencyFarms.length === 0) && <Empty text="該当する農家がありません" />}
+        {sortMode === "region" && visibleGroups.map(({ region, farms }) => {
           const isRegionDragOver = dragOverRegion === region && !dragOverId;
           return (
             <div key={region} data-region={region} style={{ borderRadius: 7, outline: isRegionDragOver ? `1px dashed ${COLORS.steel}` : "none", outlineOffset: 4 }}>
@@ -2009,96 +2169,16 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, minHeight: farms.length === 0 ? 40 : undefined }}>
                 {farms.length === 0 && (<div style={{ fontSize: 11, color: COLORS.textDim, fontStyle: "italic", padding: "8px 0" }}>（ここに農家をドラッグして移動できます）</div>)}
-                {farms.map((f) => {
-                  const items = enrichedStocks.filter((s) => s.farmId === f.id);
-                  const open = openFarmId === f.id;
-                  const isDragOver = dragOverId === f.id && draggedId !== f.id;
-                  return (
-                    <div key={f.id} data-farm-id={f.id} style={{ background: COLORS.panel, border: `1px solid ${isDragOver ? COLORS.steel : COLORS.border}`, borderRadius: 7, padding: 14, opacity: draggedId === f.id ? 0.4 : 1, transition: "border-color .1s, opacity .1s" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span
-                            onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDraggedId(f.id); }}
-                            onPointerMove={(e) => {
-                              if (draggedId !== f.id) return;
-                              const el = document.elementFromPoint(e.clientX, e.clientY);
-                              const rowEl = el?.closest("[data-farm-id]");
-                              if (rowEl) {
-                                const overId = rowEl.getAttribute("data-farm-id");
-                                setDragOverId((cur) => (cur === overId ? cur : overId));
-                                setDragOverRegion(null);
-                              } else {
-                                const regionEl = el?.closest("[data-region]");
-                                if (regionEl) {
-                                  const overRegion = regionEl.getAttribute("data-region");
-                                  setDragOverRegion((cur) => (cur === overRegion ? cur : overRegion));
-                                  setDragOverId(null);
-                                }
-                              }
-                            }}
-                            onPointerUp={(e) => { e.currentTarget.releasePointerCapture(e.pointerId); performDrop(); }}
-                            onPointerCancel={resetDrag}
-                            style={{ cursor: "grab", color: COLORS.textDim, display: "flex", touchAction: "none" }}
-                          >
-                            <GripVertical size={15} />
-                          </span>
-                          <div onClick={() => setOpenFarmId(open ? null : f.id)} style={{ cursor: "pointer" }}>
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>{f.name} <span style={{ color: COLORS.textDim, fontSize: 12, fontWeight: 400 }}>（{items.length}品目）</span></div>
-                            {f.note && <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 2 }}>{f.note}</div>}
-                            {(() => {
-                              const earliestStockout = items.map((i) => i.stockoutDate).filter(Boolean).sort()[0];
-                              const hasCritical = items.some((i) => i.status === "critical" || i.status === "warning");
-                              if (f.next_visit_date) {
-                                const mismatch = earliestStockout && earliestStockout < f.next_visit_date;
-                                return (
-                                  <div style={{ fontSize: 11, marginTop: 2, color: mismatch ? COLORS.rust : COLORS.textDim, display: "flex", alignItems: "center", gap: 4 }}>
-                                    <CalendarCheck size={11} /> 次回訪問: {fmtDateFull(f.next_visit_date)}{mismatch && " (訪問予定より先に在庫切れの可能性)"}
-                                  </div>
-                                );
-                              }
-                              if (hasCritical) return (<div style={{ fontSize: 11, marginTop: 2, color: COLORS.amber }}>訪問予定日が未設定です</div>);
-                              return null;
-                            })()}
-                          </div>
-                        </div>
-                        <Btn variant="danger" onClick={() => { if (confirm(`${f.name} を削除しますか？関連する在庫データも削除されます。`)) onDeleteFarm(f.id); }}><Trash2 size={13} /></Btn>
-                      </div>
-                      {open && (
-                        <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: 8 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <Field label="次回訪問予定日"><input type="date" value={f.next_visit_date || ""} onChange={(e) => onUpdateVisitDate(f.id, e.target.value)} style={{ ...inputStyle, width: 160 }} /></Field>
-                            {f.next_visit_date && (<button onClick={() => onUpdateVisitDate(f.id, "")} style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", fontSize: 12, marginTop: 16 }}>クリア</button>)}
-                          </div>
-                          {items.map((s) => {
-                            const p = data.products.find((pp) => pp.id === s.productId);
-                            return (
-                              <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13 }}>
-                                <div style={{ width: 110 }}><ProductChip name={p?.name || "?"} /></div>
-                                <div style={{ flex: 1 }}><Gauge_ daysLeft={s.daysLeft} status={s.status} /></div>
-                                <StatusBadge status={s.status} />
-                                <button onClick={() => onSelect(s.id)} style={{ background: "transparent", border: "none", color: COLORS.steel, cursor: "pointer", fontSize: 12 }}>詳細</button>
-                                <button onClick={() => onDeleteStock(s.id)} style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer" }}><X size={13} /></button>
-                              </div>
-                            );
-                          })}
-                          <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
-                            <select value={productSel} onChange={(e) => setProductSel(e.target.value)} style={{ ...inputStyle, flex: 1 }}>
-                              <option value="">商品を選択して追加...</option>
-                              {data.products.filter((p) => !items.some((i) => i.productId === p.id)).map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
-                            </select>
-                            <input type="number" placeholder="初期残数(任意)" value={initRemaining} onChange={(e) => setInitRemaining(e.target.value)} style={{ ...inputStyle, width: 130 }} />
-                            <input type="date" value={initDate} onChange={(e) => setInitDate(e.target.value)} style={{ ...inputStyle, width: 140 }} />
-                            <Btn variant="primary" onClick={() => { onAddStock(f.id, productSel, initRemaining, initDate); setProductSel(""); setInitRemaining(""); setInitDate(todayStr()); }}><Plus size={13} /> 割当</Btn>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {farms.map((f) => renderFarmCard(f, { draggable: true, showRegion: false }))}
               </div>
             </div>
           );
         })}
+        {sortMode === "urgency" && urgencyFarms.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {urgencyFarms.map((f) => renderFarmCard(f, { draggable: false, showRegion: true }))}
+          </div>
+        )}
       </div>
 
       <CsvImportPanel onImport={onAddFarmsBulk} />

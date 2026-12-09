@@ -641,6 +641,10 @@ export default function App() {
   const flushingRef = useRef(false);
   const flushQueueRef = useRef(null);
   const cacheModeRef = useRef(false);
+  // セサミ納品予定の自動反映
+  const autoApplySesameRef = useRef(null);
+  const autoSesameRunningRef = useRef(false);
+  const [sesameNotice, setSesameNotice] = useState(null);
 
   // state・ref・localStorage を常に一致させる
   const saveQueue = useCallback((ops) => {
@@ -661,6 +665,7 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    let freshForAuto = null;
     try {
       const [farmsRes, productsRes, stocksRes, visitFarmsRes, followTasksRes, followNotesRes] = await Promise.all([
         supabase.from("farms").select("*").order("region").order("order_num"),
@@ -691,6 +696,8 @@ export default function App() {
       setError(null);
       if (pendingOpsRef.current.length > 0 && !flushingRef.current && flushQueueRef.current) {
         flushQueueRef.current();
+      } else if (pendingOpsRef.current.length === 0) {
+        freshForAuto = fresh;
       }
     } catch (e) {
       const cached = loadCache();
@@ -704,6 +711,8 @@ export default function App() {
       }
     }
     setLoading(false);
+    // セサミ納品予定の自動反映（オンラインで最新データを取得でき、未送信キューが空のときだけ）
+    if (freshForAuto && autoApplySesameRef.current) await autoApplySesameRef.current(freshForAuto);
   }, []);
 
   const flushQueue = useCallback(async () => {
@@ -1074,6 +1083,87 @@ export default function App() {
     await refresh();
   };
 
+  // ---- セサミ納品予定の自動反映：予定日が今日以前の予定をログに変換し、予定から外す ----
+  const autoApplySesameDeliveries = async (fresh) => {
+    if (autoSesameRunningRef.current) return;
+    if (pendingOpsRef.current.length > 0) return;
+    if (cacheModeRef.current || isOffline()) return;
+    autoSesameRunningRef.current = true;
+    const today = todayStr();
+    const appliedAll = [];
+    let supersededAll = 0;
+    let errMsg = null;
+    let changed = false;
+    try {
+      const farmNameOf = (id) => (fresh.farms || []).find((f) => f.id === id)?.name || "?";
+      const cmpId = (a, b) => {
+        if (typeof a.id === "number" && typeof b.id === "number") return a.id - b.id;
+        return String(a.id).localeCompare(String(b.id));
+      };
+      for (const stock of fresh.stocks || []) {
+        const product = (fresh.products || []).find((p) => p.id === stock.product_id);
+        const isSesame = ((product && product.name) || "").includes("セサミ");
+        if (!isSesame) continue;
+        const due = (stock.planned_deliveries || [])
+          .filter((d) => d && d.date && d.date <= today)
+          .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : cmpId(a, b)));
+        if (due.length === 0) continue;
+        const originalLogs = sortedLogs(stock);
+        const working = { ...stock, logs: [...originalLogs], planned_deliveries: [...(stock.planned_deliveries || [])] };
+        const toInsert = [];
+        const applied = [];
+        let superseded = 0;
+        for (const d of due) {
+          const hasActual = originalLogs.some((l) => String(l.date).slice(0, 10) >= d.date);
+          if (hasActual) {
+            working.planned_deliveries = working.planned_deliveries.filter((x) => x !== d);
+            superseded += 1;
+            continue;
+          }
+          const proj = projectRemainingOnDate(working, d.date);
+          const remaining = Math.round((proj ?? 0) + (Number(d.quantity) || 0));
+          toInsert.push({ stock_id: stock.id, date: d.date, remaining });
+          working.logs = [...working.logs, { date: d.date, remaining }];
+          working.planned_deliveries = working.planned_deliveries.filter((x) => x !== d);
+          applied.push({ farm: farmNameOf(stock.farm_id), quantity: Number(d.quantity) || 0, date: d.date });
+        }
+        if (toInsert.length > 0) {
+          let logErr;
+          try {
+            ({ error: logErr } = await supabase.from("logs").insert(toInsert));
+          } catch (e) { logErr = e; }
+          if (logErr) { errMsg = "セサミ納品予定の自動反映に失敗: " + logErr.message; continue; }
+        }
+        const nextDeliveries = working.planned_deliveries;
+        let updErr;
+        try {
+          ({ error: updErr } = await supabase.from("stocks").update({ planned_deliveries: nextDeliveries }).eq("id", stock.id));
+        } catch (e) { updErr = e; }
+        if (updErr && isNetworkError(updErr)) {
+          // ログは送信済みなので、納品予定の更新だけをキューに積む（ログは表示のみ反映）
+          const logOps = toInsert.map((l) => ({ type: "log", stock_id: stock.id, date: l.date, remaining: l.remaining, tempId: newTempId() }));
+          const plannedOp = { type: "planned", stock_id: stock.id, planned_deliveries: nextDeliveries };
+          enqueue(plannedOp);
+          setData((dd) => applyOps(dd, [...logOps, plannedOp]));
+        } else if (updErr) {
+          errMsg = "納品予定の更新に失敗: " + updErr.message;
+          if (toInsert.length > 0) changed = true; // ログは追加済み
+          appliedAll.push(...applied);
+          continue;
+        }
+        changed = true;
+        appliedAll.push(...applied);
+        supersededAll += superseded;
+      }
+    } finally {
+      autoSesameRunningRef.current = false;
+    }
+    if (appliedAll.length > 0 || supersededAll > 0) setSesameNotice({ applied: appliedAll, superseded: supersededAll });
+    if (changed && pendingOpsRef.current.length === 0) await refresh();
+    if (errMsg) setError(errMsg);
+  };
+  autoApplySesameRef.current = autoApplySesameDeliveries;
+
   // ---- 訪問マップ＋フォロー（visit_farms / follow_tasks / follow_notes）: オンライン時のみ書き込み ----
   // id は identity 列ではないため「既存の最大id+1」を採番する（直前にサーバーの最大値を取得）
   const nextIdFor = async (table) => {
@@ -1229,6 +1319,23 @@ export default function App() {
         {pendingOps.length > 0 && (
           <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.textDim, fontSize: 12, padding: "6px 10px", marginBottom: 8 }}>
             未送信の記録 {pendingOps.length} 件（電波が戻ると自動で送信されます）
+          </div>
+        )}
+        {sesameNotice && (
+          <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.sage, fontSize: 12, padding: "6px 10px", marginBottom: 8, display: "flex", alignItems: "flex-start", gap: 8 }}>
+            <div style={{ flex: 1 }}>
+              {sesameNotice.applied.length > 0 && (
+                <div>
+                  セサミの納品予定を自動反映しました：
+                  {sesameNotice.applied.slice(0, 3).map((a) => `${a.farm} ${a.quantity}kg（${fmtDate(a.date)}）`).join("、")}
+                  {sesameNotice.applied.length > 3 ? `、ほか${sesameNotice.applied.length - 3}件` : ""}
+                </div>
+              )}
+              {sesameNotice.superseded > 0 && <div>実績記録済みの予定{sesameNotice.superseded}件は取り消しました</div>}
+            </div>
+            <button onClick={() => setSesameNotice(null)} aria-label="閉じる" style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", padding: 0, display: "flex" }}>
+              <X size={14} />
+            </button>
           </div>
         )}
         {error && <div style={{ color: COLORS.rust, fontSize: 12, marginBottom: 10 }}>{error}</div>}

@@ -9,7 +9,7 @@ import {
   Plus, Trash2, ChevronLeft, AlertTriangle, CalendarPlus,
   Warehouse, Package, X, Gauge, Download, Settings2, Home as HomeIcon,
   GripVertical, TrendingUp, TrendingDown, CalendarCheck, FileDown, Check, CalendarDays, Search, MapPin,
-  ClipboardList, Pencil, ExternalLink,
+  ClipboardList, Pencil, ExternalLink, LayoutGrid,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import deliveryWeekdays from "./delivery-weekdays.json";
@@ -611,6 +611,9 @@ export default function App() {
   const [data, setData] = useState({ farms: [], products: [], stocks: [], visitFarms: [], followTasks: [], followNotes: [] });
   // マップ→フォロータブへ「フォローを追加」でタスクフォーム初期値を受け渡す
   const [followDraft, setFollowDraft] = useState(null);
+  // 優先順位マトリクス（priority_tasks）は refresh とは独立に取得する
+  const [priorityTasks, setPriorityTasks] = useState([]);
+  const [priorityLoadFailed, setPriorityLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("home");
   const [selectedStockId, setSelectedStockId] = useState(null);
@@ -750,6 +753,22 @@ export default function App() {
   flushQueueRef.current = flushQueue;
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // ---- 優先順位マトリクス: priority_tasks の取得（refresh とは独立。失敗しても他の画面に影響させない） ----
+  const fetchPriorityTasks = useCallback(async () => {
+    try {
+      const { data: rows, error: err } = await supabase.from("priority_tasks").select("*").order("id");
+      if (err) throw err;
+      setPriorityTasks(rows || []);
+      setPriorityLoadFailed(false);
+    } catch (e) {
+      setPriorityTasks([]);
+      setPriorityLoadFailed(true);
+    }
+  }, []);
+  // マウント時と「優先」タブを開いたときに読み直す
+  useEffect(() => { fetchPriorityTasks(); }, [fetchPriorityTasks]);
+  useEffect(() => { if (tab === "priority") fetchPriorityTasks(); }, [tab, fetchPriorityTasks]);
 
   // ネットワーク状態の監視。復帰時に未送信キューを送信（なければキャッシュ表示を解除するため再取得）
   useEffect(() => {
@@ -1280,6 +1299,37 @@ export default function App() {
     return true;
   };
 
+  // ---- 優先順位マトリクス（priority_tasks）: オンライン時のみ書き込み。follow_tasks とは連携しない ----
+  const addPriorityTask = async (payload) => {
+    if (!requireOnline()) return false;
+    try {
+      const id = await nextIdFor("priority_tasks");
+      const now = new Date().toISOString();
+      const { error: err } = await supabase.from("priority_tasks").insert({ id, done: false, ...payload, created_at: now, updated_at: now });
+      if (err) throw err;
+    } catch (e) { setError("優先タスクの追加に失敗: " + e.message); return false; }
+    setError(null);
+    await fetchPriorityTasks();
+    return true;
+  };
+  // 編集・象限移動・完了切替の共通入口
+  const updatePriorityTask = async (id, patch) => {
+    if (!requireOnline()) return false;
+    const { error: err } = await supabase.from("priority_tasks").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+    if (err) { setError("優先タスクの更新に失敗: " + err.message); return false; }
+    setError(null);
+    await fetchPriorityTasks();
+    return true;
+  };
+  const deletePriorityTask = async (id) => {
+    if (!requireOnline()) return false;
+    const { error: err } = await supabase.from("priority_tasks").delete().eq("id", id);
+    if (err) { setError("優先タスクの削除に失敗: " + err.message); return false; }
+    setError(null);
+    await fetchPriorityTasks();
+    return true;
+  };
+
   // マップの「フォローを追加」: フォロータブへ移動し、タスクフォームを customer 付きで開く
   const openFollowFormFor = (customer) => {
     setFollowDraft({ customer: customer || "", nonce: Date.now() });
@@ -1397,10 +1447,19 @@ export default function App() {
             onAddFarm={addVisitFarm}
           />
         )}
+        {tab === "priority" && (
+          <MatrixView
+            tasks={priorityTasks}
+            loadFailed={priorityLoadFailed}
+            onAdd={addPriorityTask}
+            onUpdate={updatePriorityTask}
+            onDelete={deletePriorityTask}
+          />
+        )}
       </div>
 
       <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 1200, background: "#10161E", borderTop: `1px solid ${COLORS.border}`, display: "flex" }}>
-        {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin], ["follow", "フォロー", ClipboardList]].map(([key, label, Icon]) => {
+        {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin], ["follow", "フォロー", ClipboardList], ["priority", "優先", LayoutGrid]].map(([key, label, Icon]) => {
           const active = tab === key;
           return (
             <button key={key} onClick={() => navigateTo(key)} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", cursor: "pointer", padding: "8px 0 11px", color: active ? COLORS.sage : COLORS.gray }}>
@@ -3201,5 +3260,212 @@ function FollowView({ tasks, notes, visitFarms, draft, onConsumeDraft, onAddTask
         <FarmForm initial={farmForm.initial} onClose={() => setFarmForm(null)} onSave={onAddFarm} />
       )}
     </div>
+  );
+}
+
+// ===== 優先順位マトリクス: priority_tasks を緊急度×重要度の4象限で表示・編集 =====
+const PRIORITY_QUADRANTS = [
+  { q: 1, name: "すぐやる", axis: "重要×緊急", color: COLORS.rust },
+  { q: 2, name: "計画してやる", axis: "重要×緊急でない", color: COLORS.sage },
+  { q: 3, name: "手早く済ませる", axis: "緊急×重要でない", color: COLORS.amber },
+  { q: 4, name: "やらない・保留", axis: "どちらでもない", color: COLORS.gray || COLORS.textDim },
+];
+const QUADRANT_MARKS = ["", "①", "②", "③", "④"];
+function quadrantInfo(q) { return PRIORITY_QUADRANTS.find((x) => x.q === Number(q)) || PRIORITY_QUADRANTS[1]; }
+
+// 期限までの日数（今日=0、期限切れは負）。due_date が無ければ null
+function priorityDaysLeft(dueDate) {
+  if (!dueDate) return null;
+  return daysBetween(todayStr(), String(dueDate).slice(0, 10));
+}
+function fmtDueMD(dueDate) {
+  const [, m, d] = String(dueDate).slice(0, 10).split("-");
+  return `${Number(m)}/${Number(d)}`;
+}
+// due_date の早い順（期限なしは最後）→ sort_order → id
+function comparePriorityTasks(a, b) {
+  const da = a.due_date ? String(a.due_date).slice(0, 10) : null;
+  const db = b.due_date ? String(b.due_date).slice(0, 10) : null;
+  if (da !== db) {
+    if (da == null) return 1;
+    if (db == null) return -1;
+    return da < db ? -1 : 1;
+  }
+  const sa = Number(a.sort_order) || 0;
+  const sb = Number(b.sort_order) || 0;
+  if (sa !== sb) return sa - sb;
+  return Number(a.id) - Number(b.id);
+}
+
+function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete }) {
+  const [showDone, setShowDone] = useState(false);
+  const [form, setForm] = useState(null); // null | { initial }
+
+  const byQuadrant = useMemo(() => {
+    const m = new Map(PRIORITY_QUADRANTS.map((x) => [x.q, { open: [], done: [] }]));
+    (tasks || []).forEach((t) => {
+      const bucket = m.get(quadrantInfo(t.quadrant).q);
+      (t.done ? bucket.done : bucket.open).push(t);
+    });
+    m.forEach((b) => { b.open.sort(comparePriorityTasks); b.done.sort(comparePriorityTasks); });
+    return m;
+  }, [tasks]);
+
+  const axisLabel = { fontSize: 11, color: COLORS.textDim, textAlign: "center", letterSpacing: 0.5 };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {loadFailed && (
+        <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.amber, fontSize: 12, padding: "6px 10px" }}>
+          優先順位テーブルが未作成です（SQLの実行待ち）
+        </div>
+      )}
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: COLORS.textDim, cursor: "pointer" }}>
+          <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} style={{ accentColor: COLORS.sage }} />
+          完了を表示
+        </label>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}>
+        <div style={axisLabel}>緊急</div>
+        <div style={axisLabel}>緊急でない</div>
+        {PRIORITY_QUADRANTS.map((qd) => (
+          <QuadrantPanel
+            key={qd.q}
+            quadrant={qd}
+            open={byQuadrant.get(qd.q).open}
+            done={showDone ? byQuadrant.get(qd.q).done : []}
+            onToggle={(t) => onUpdate(t.id, { done: !t.done })}
+            onEdit={(t) => setForm({ initial: t })}
+            onAddHere={() => setForm({ initial: { quadrant: qd.q } })}
+          />
+        ))}
+      </div>
+      {form && (
+        <PriorityTaskForm
+          initial={form.initial}
+          onClose={() => setForm(null)}
+          onSave={(payload) => (form.initial && form.initial.id != null ? onUpdate(form.initial.id, payload) : onAdd(payload))}
+          onDelete={form.initial && form.initial.id != null ? () => onDelete(form.initial.id) : null}
+        />
+      )}
+    </div>
+  );
+}
+
+function QuadrantPanel({ quadrant, open, done, onToggle, onEdit, onAddHere }) {
+  const c = quadrant.color;
+  return (
+    <div style={{ minWidth: 0, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px solid ${c}`, borderRadius: 7, display: "flex", flexDirection: "column" }}>
+      <div style={{ padding: "8px 10px", background: `${c}14`, borderBottom: `1px solid ${COLORS.border}`, display: "flex", alignItems: "flex-start", gap: 7 }}>
+        <span style={{ flexShrink: 0, width: 20, height: 20, borderRadius: "50%", background: c, color: "#11151B", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{quadrant.q}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: c, overflowWrap: "anywhere" }}>{quadrant.name}</div>
+          <div style={{ fontSize: 10, color: COLORS.textDim }}>{quadrant.axis}</div>
+        </div>
+        <span style={{ flexShrink: 0, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, color: open.length > 0 ? COLORS.text : COLORS.textDim }}>{open.length}</span>
+      </div>
+      <div style={{ flex: 1, padding: "4px 8px", display: "flex", flexDirection: "column" }}>
+        {open.length === 0 && done.length === 0 && <div style={{ color: COLORS.textDim, fontSize: 11, padding: "8px 2px", fontStyle: "italic" }}>なし</div>}
+        {open.map((t) => <PriorityTaskRow key={t.id} task={t} quadrant={quadrant} onToggle={onToggle} onEdit={onEdit} />)}
+        {done.map((t) => <PriorityTaskRow key={t.id} task={t} quadrant={quadrant} onToggle={onToggle} onEdit={onEdit} />)}
+      </div>
+      <button onClick={onAddHere} style={{ background: "transparent", border: "none", borderTop: `1px solid ${COLORS.border}`, color: c, cursor: "pointer", fontSize: 12, padding: "7px 0", fontFamily: "'IBM Plex Sans JP', sans-serif" }}>
+        ＋ 追加
+      </button>
+    </div>
+  );
+}
+
+function PriorityTaskRow({ task, quadrant, onToggle, onEdit }) {
+  const days = priorityDaysLeft(task.due_date);
+  const dueColor = days == null ? null : days <= 0 ? COLORS.rust : days <= 3 ? COLORS.amber : COLORS.textDim;
+  const nearDue = !task.done && days != null && days <= 3 && (quadrant.q === 2 || quadrant.q === 4);
+  return (
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 7, padding: "6px 0", borderBottom: `1px solid ${COLORS.border}55`, opacity: task.done ? 0.55 : 1 }}>
+      <input
+        type="checkbox"
+        checked={!!task.done}
+        onChange={() => onToggle(task)}
+        aria-label="完了"
+        style={{ flexShrink: 0, marginTop: 2, width: 15, height: 15, accentColor: quadrant.color, cursor: "pointer" }}
+      />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <button onClick={() => onEdit(task)} style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: "none", padding: 0, cursor: "pointer", color: COLORS.text, fontSize: 13, lineHeight: 1.4, fontFamily: "'IBM Plex Sans JP', sans-serif", overflowWrap: "anywhere", whiteSpace: "normal", textDecoration: task.done ? "line-through" : "none" }}>
+          {task.title}
+        </button>
+        {task.note && <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 2, overflowWrap: "anywhere", whiteSpace: "pre-wrap", textDecoration: task.done ? "line-through" : "none" }}>{task.note}</div>}
+        {(dueColor || nearDue) && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 }}>
+            {dueColor && (
+              <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 3, border: `1px solid ${dueColor}`, color: dueColor, background: `${dueColor}1A` }}>{fmtDueMD(task.due_date)}</span>
+            )}
+            {nearDue && (
+              <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3, background: COLORS.rust, color: "#fff" }}>期限間近</span>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PriorityTaskForm({ initial, onSave, onDelete, onClose }) {
+  const isEdit = !!(initial && initial.id != null);
+  const [title, setTitle] = useState(initial?.title || "");
+  const [quadrant, setQuadrant] = useState(quadrantInfo(initial?.quadrant ?? 2).q);
+  const [dueDate, setDueDate] = useState(initial?.due_date ? String(initial.due_date).slice(0, 10) : "");
+  const [note, setNote] = useState(initial?.note || "");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (!title.trim()) { setMsg("タイトルは必須です"); return; }
+    setBusy(true);
+    const ok = await onSave({ title: title.trim(), quadrant, due_date: dueDate || null, note: note.trim() || null });
+    setBusy(false);
+    if (ok) onClose();
+  };
+  const remove = async () => {
+    if (!onDelete) return;
+    if (!window.confirm(`「${initial.title}」を削除しますか？`)) return;
+    setBusy(true);
+    const ok = await onDelete();
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  const full = { ...inputStyle, width: "100%", boxSizing: "border-box" };
+  return (
+    <Overlay title={isEdit ? "優先タスクを編集" : "優先タスクを追加"} onClose={onClose}>
+      <Field label="タイトル（必須）"><input value={title} onChange={(e) => setTitle(e.target.value)} style={full} /></Field>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: COLORS.textDim }}>
+        象限
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          {PRIORITY_QUADRANTS.map((qd) => {
+            const active = quadrant === qd.q;
+            return (
+              <button
+                key={qd.q}
+                type="button"
+                onClick={() => setQuadrant(qd.q)}
+                style={{ textAlign: "left", padding: "7px 9px", borderRadius: 5, cursor: "pointer", fontFamily: "'IBM Plex Sans JP', sans-serif", border: `1px solid ${active ? qd.color : COLORS.border}`, background: active ? qd.color : COLORS.panelAlt, color: active ? "#11151B" : COLORS.text }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 700 }}>{QUADRANT_MARKS[qd.q]} {qd.name}</div>
+                <div style={{ fontSize: 10, opacity: active ? 0.8 : 0.7 }}>{qd.axis}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <Field label="期限（任意）"><input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} style={full} /></Field>
+      <Field label="メモ（任意）"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} style={{ ...full, resize: "vertical" }} /></Field>
+      {msg && <div style={{ fontSize: 12, color: COLORS.rust }}>{msg}</div>}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
+        {isEdit && onDelete && <Btn variant="danger" onClick={remove} disabled={busy}><Trash2 size={13} /> 削除</Btn>}
+        <div style={{ flex: 1 }} />
+        <Btn onClick={onClose}>キャンセル</Btn>
+        <Btn variant="primary" onClick={save} disabled={busy}>{busy ? "保存中..." : "保存"}</Btn>
+      </div>
+    </Overlay>
   );
 }

@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import deliveryWeekdays from "./delivery-weekdays.json";
-import { LOGO_DATA_URI, LOGO_MARK_DATA_URI } from "./logo-data.js";
+import { LOGO_MARK_DATA_URI, LOGO_DARK_DATA_URI } from "./logo-data.js";
 
 // 簡易パスコード保護: Vercelの環境変数 NEXT_PUBLIC_APP_PASSCODE が設定されている場合のみ有効。
 // 未設定なら従来どおり素通りする。あくまで簡易的な抑止であり、本格的な認証ではない。
@@ -22,30 +22,41 @@ const APP_PASSCODE = process.env.NEXT_PUBLIC_APP_PASSCODE || "";
 const GAUGE_MAX_DAYS = 30;
 
 const COLORS = {
-  bg: "#0D1218", panel: "#141B24", panelAlt: "#1B2531", border: "#26313F",
-  text: "#EDEBE2", textDim: "#9AA5B1", sage: "#7C9A82", amber: "#D9A544",
-  rust: "#D0604F", gray: "#5B6572", steel: "#5C7C99",
+  bg: "#F4EFE3", panel: "#FBF8F0", panelAlt: "#EFE8D8", border: "#D8CFB8",
+  text: "#211D16", textDim: "#6E6455", sage: "#2F7D46", amber: "#B07D1E",
+  rust: "#B3402A", gray: "#8A8172", steel: "#4A6B84",
 };
+// 見出し用フォント（Oswald 廃止）
+const HEAD_FONT = { fontFamily: "'IBM Plex Sans JP', sans-serif", fontWeight: 800, letterSpacing: "0.08em" };
+const MONO = "'IBM Plex Mono', monospace";
+// ゲージのゾーン色（0〜7日 朱／7〜21日 黄土／21日〜 緑）
+const ZONE_COLORS = { red: "#B3402A", yellow: "#D9A441", green: "#3E9B4F" };
+function zoneColor(days) {
+  if (days == null || days <= 7) return ZONE_COLORS.red;
+  if (days <= 21) return ZONE_COLORS.yellow;
+  return ZONE_COLORS.green;
+}
+const PAPER_BG = { backgroundColor: COLORS.bg, backgroundImage: "radial-gradient(#00000010 1px, transparent 1px)", backgroundSize: "14px 14px" };
 
 // 商品ごとの色分け（表示専用）。キーワードは上から順に判定する。
 const PRODUCT_COLOR_RULES = [
-  [["セサミ"], "#F2A33C"],
-  [["ホタくん1号", "ホタくん１号"], "#3EC6B8"],
-  [["ホタくん2号", "ホタくん２号"], "#B49AE0"],
-  [["ホタくん"], "#3EC6B8"],
-  [["パウダー"], "#5BB8E8"],
-  [["岩塩"], "#F28BA8"],
-  [["ビタミン"], "#F5D13C"],
-  [["バミューダ"], "#9BD147"],
-  [["麦稈"], "#E07A5F"],
-  [["ラップ"], "#A9C6E8"],
-  [["乾草"], "#D9C25A"],
-  [["牧草"], "#4FAE62"],
+  [["セサミ"], "#D97E16"],
+  [["ホタくん1号", "ホタくん１号"], "#1E9C8A"],
+  [["ホタくん2号", "ホタくん２号"], "#7A5FC0"],
+  [["ホタくん"], "#1E9C8A"],
+  [["パウダー"], "#2E86C1"],
+  [["岩塩"], "#D14D7E"],
+  [["ビタミン"], "#B7950B"],
+  [["バミューダ"], "#6FA32A"],
+  [["麦稈"], "#C75B39"],
+  [["ラップ"], "#5B84AE"],
+  [["乾草"], "#A68A1F"],
+  [["牧草"], "#2F8F46"],
 ];
-const PRODUCT_FALLBACK_COLORS = ["#F2A33C", "#5BB8E8", "#F28BA8", "#6FC45E", "#B49AE0", "#F5D13C", "#3EC6B8", "#E07A5F"];
+const PRODUCT_FALLBACK_COLORS = ["#D97E16", "#2E86C1", "#D14D7E", "#4F9A3E", "#7A5FC0", "#B7950B", "#1E9C8A", "#C75B39"];
 function productColor(name) {
   const n = name == null ? "" : String(name);
-  if (!n || n === "?") return "#9AA5B1";
+  if (!n || n === "?") return "#8A8172";
   for (const [keys, color] of PRODUCT_COLOR_RULES) {
     if (keys.some((k) => n.includes(k))) return color;
   }
@@ -55,7 +66,7 @@ function productColor(name) {
 }
 function ProductChip({ name, large }) {
   return (
-    <span style={{ display: "inline-block", background: productColor(name), color: "#14181D", fontWeight: 700, borderRadius: 999, padding: large ? "2px 12px" : "1px 8px", fontSize: large ? 15 : 12, whiteSpace: "nowrap", lineHeight: 1.5 }}>{name}</span>
+    <span style={{ display: "inline-block", background: productColor(name), color: "#FFFFFF", fontWeight: 700, borderRadius: 3, padding: large ? "2px 12px" : "1px 8px", fontSize: large ? 15 : 12, whiteSpace: "nowrap", lineHeight: 1.5 }}>{name}</span>
   );
 }
 
@@ -67,6 +78,12 @@ function fmtDate(d) { const dt = new Date(d); return `${dt.getMonth() + 1}/${dt.
 function fmtDateFull(d) { const dt = new Date(d); return `${dt.getFullYear()}/${dt.getMonth() + 1}/${dt.getDate()}`; }
 const WEEKDAY_LABELS = ["日", "月", "火", "水", "木", "金", "土"];
 function fmtDateWeekday(d) { const dt = new Date(d); return `${dt.getMonth() + 1}/${dt.getDate()}(${WEEKDAY_LABELS[dt.getDay()]})`; }
+const WEEKDAY_EN = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+// ヘッダー用：2026.12.12 SAT
+function headerDateLabel() {
+  const dt = new Date();
+  return `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, "0")}.${String(dt.getDate()).padStart(2, "0")} ${WEEKDAY_EN[dt.getDay()]}`;
+}
 function sortedLogs(stock) { return [...(stock.logs || [])].sort((a, b) => new Date(a.date) - new Date(b.date)); }
 function getMondayOf(dateStr) {
   const d = new Date(dateStr);
@@ -398,7 +415,7 @@ function Gauge_({ daysLeft, status }) {
   const color = STATUS_COLOR[status];
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 120 }}>
-      <div style={{ position: "relative", height: 10, borderRadius: 3, background: "#11151B", border: `1px solid ${COLORS.border}`, overflow: "hidden" }}>
+      <div style={{ position: "relative", height: 10, borderRadius: 2, background: "#E3DAC4", border: "1px solid #8A7F6A", overflow: "hidden" }}>
         <div style={{ position: "absolute", inset: 0, width: `${pct}%`, background: color, transition: "width 0.9s ease" }} />
         {[25, 50, 75].map((t) => (<div key={t} style={{ position: "absolute", left: `${t}%`, top: 0, bottom: 0, width: 1, background: "rgba(0,0,0,0.35)" }} />))}
       </div>
@@ -430,11 +447,10 @@ function Sparkline({ logs, color, width = 96, height = 26 }) {
 }
 
 // 0→value を 900ms で easeOut 表示する数字
-function CountUp({ value, style }) {
+function CountUp({ value, style, duration = 900 }) {
   const [display, setDisplay] = useState(0);
   useEffect(() => {
     const target = Number(value) || 0;
-    const duration = 900;
     let start = null;
     let raf;
     const step = (ts) => {
@@ -446,8 +462,120 @@ function CountUp({ value, style }) {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [value]);
+  }, [value, duration]);
   return <span style={style}>{display}</span>;
+}
+
+// ホームのヒーロー用 半円ゲージ（0〜60日）。針はマウント時に 0日位置から現在値へ振れる
+const STOCK_GAUGE_MAX = 60;
+function StockGauge({ daysLeft }) {
+  const [shown, setShown] = useState(0);
+  const target = Math.max(0, Math.min(STOCK_GAUGE_MAX, Number(daysLeft) || 0));
+  useEffect(() => {
+    const t = setTimeout(() => setShown(target), 40);
+    return () => clearTimeout(t);
+  }, [target]);
+  const W = 240, cx = 120, cy = 124, r = 96;
+  const pt = (v, rr) => {
+    const a = Math.PI - (v / STOCK_GAUGE_MAX) * Math.PI;
+    return [cx + rr * Math.cos(a), cy - rr * Math.sin(a)];
+  };
+  const arc = (v0, v1, rr) => {
+    const [x0, y0] = pt(v0, rr);
+    const [x1, y1] = pt(v1, rr);
+    return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${rr} ${rr} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  };
+  const ticks = [];
+  for (let v = 0; v <= STOCK_GAUGE_MAX; v += 5) {
+    const major = v % 10 === 0;
+    const [x0, y0] = pt(v, r - 10);
+    const [x1, y1] = pt(v, r - (major ? 20 : 15));
+    ticks.push(<line key={`t${v}`} x1={x0} y1={y0} x2={x1} y2={y1} stroke={COLORS.text} strokeWidth={major ? 1.6 : 1} />);
+    if (major) {
+      const [lx, ly] = pt(v, r - 31);
+      ticks.push(<text key={`l${v}`} x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" fontFamily={MONO} fontSize={10} fill={COLORS.textDim}>{v}</text>);
+    }
+  }
+  const deg = (shown / STOCK_GAUGE_MAX) * 180;
+  return (
+    <svg width="100%" viewBox={`0 0 ${W} 136`} style={{ display: "block", maxWidth: 300 }} aria-hidden="true">
+      <path d={arc(0, 7, r)} stroke={ZONE_COLORS.red} strokeWidth={12} fill="none" />
+      <path d={arc(7, 21, r)} stroke={ZONE_COLORS.yellow} strokeWidth={12} fill="none" />
+      <path d={arc(21, 60, r)} stroke={ZONE_COLORS.green} strokeWidth={12} fill="none" />
+      {ticks}
+      <g style={{ transformOrigin: `${cx}px ${cy}px`, transformBox: "view-box", transform: `rotate(${deg}deg)`, transition: "transform 1.4s cubic-bezier(.25,1.4,.35,1)" }}>
+        <polygon points={`${cx - r + 14},${cy} ${cx},${cy - 3.5} ${cx + 12},${cy} ${cx},${cy + 3.5}`} fill={COLORS.rust} />
+      </g>
+      <circle cx={cx} cy={cy} r={7} fill={COLORS.text} />
+      <circle cx={cx} cy={cy} r={2.5} fill={COLORS.panel} />
+    </svg>
+  );
+}
+
+// ホーム：最も切迫している在庫の看板
+function HomeHero({ stock, farmName, product, onSelect }) {
+  const d = Math.floor(stock.daysLeft);
+  const over = d < 0;
+  const qty = stock.qtyValue != null ? Math.round(stock.qtyValue) : null;
+  const action = stock.isSesame && d <= 21 ? "金曜に配送係へ連絡" : d <= 7 ? "要確認" : null;
+  const stamp = d <= 21 ? (stock.isSesame ? "要連絡" : "要確認") : null;
+  return (
+    <div onClick={() => onSelect(stock.id)} style={{ position: "relative", display: "flex", alignItems: "stretch", gap: 12, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "14px 12px 14px 16px", cursor: "pointer", overflow: "hidden" }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ ...HEAD_FONT, fontSize: 12, letterSpacing: "0.3em", color: COLORS.sage, overflowWrap: "anywhere", paddingRight: stamp ? 76 : 0 }}>最も切迫 ― {farmName} {product.name}</div>
+        <div style={{ marginTop: 10 }}>
+          <StockGauge daysLeft={d} />
+        </div>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 14, flexWrap: "wrap", marginTop: 2 }}>
+          <div style={{ lineHeight: 1, color: over || d <= 7 ? COLORS.rust : COLORS.text }}>
+            <CountUp value={Math.abs(d)} duration={1100} style={{ fontFamily: MONO, fontSize: 72, fontWeight: 800, letterSpacing: "-0.02em" }} />
+            <span style={{ fontSize: 16, fontWeight: 800, marginLeft: 4 }}>{over ? "日超過" : "日"}</span>
+          </div>
+          <div style={{ paddingBottom: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+            {qty != null && <div style={{ fontFamily: MONO, fontSize: 13, color: COLORS.textDim }}>残{qty}{product.unit}</div>}
+            {action && <div style={{ fontSize: 13, fontWeight: 800, color: COLORS.rust }}>{action}</div>}
+          </div>
+        </div>
+      </div>
+      {stamp && (
+        <div style={{ position: "absolute", top: 34, right: 52, width: 70, height: 70, border: `3px solid ${COLORS.rust}`, borderRadius: "50%", transform: "rotate(-12deg)", opacity: 0.88, display: "flex", alignItems: "center", justifyContent: "center", color: COLORS.rust, ...HEAD_FONT, fontSize: 15, letterSpacing: "0.05em", pointerEvents: "none" }}>
+          {stamp}
+        </div>
+      )}
+      <div style={{ writingMode: "vertical-rl", letterSpacing: "0.5em", ...HEAD_FONT, fontSize: 12, color: COLORS.text, borderRight: `2px solid ${COLORS.text}`, paddingRight: 6, flexShrink: 0 }}>今日の要点</div>
+    </div>
+  );
+}
+
+// ホーム：残日数の小さい順に最大5件の残量バー
+function HomeStockBars({ stocks, farmName, productInfo, onSelect }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), 40);
+    return () => clearTimeout(t);
+  }, []);
+  if (stocks.length === 0) return null;
+  return (
+    <div>
+      <div style={{ ...HEAD_FONT, fontSize: 14, letterSpacing: "0.35em", paddingBottom: 6, borderBottom: `2px solid ${COLORS.text}`, marginBottom: 4 }}>在庫の残量</div>
+      {stocks.map((s) => {
+        const p = productInfo(s.productId);
+        const ratio = Math.min(1, Math.max(0.04, s.daysLeft / STOCK_GAUGE_MAX));
+        const qty = s.qtyValue != null ? Math.round(s.qtyValue) : null;
+        return (
+          <div key={s.id} onClick={() => onSelect(s.id)} style={{ padding: "9px 0", borderBottom: `1px solid ${COLORS.border}`, cursor: "pointer" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 13, minWidth: 0, overflowWrap: "anywhere" }}>{farmName(s.farmId)} {p.name}</div>
+              {qty != null && <div style={{ fontFamily: MONO, fontSize: 12, flexShrink: 0 }}>残{qty}{p.unit}</div>}
+            </div>
+            <div style={{ position: "relative", height: 10, marginTop: 5, border: "1px solid #8A7F6A", background: "#E3DAC4" }}>
+              <div style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: mounted ? `${ratio * 100}%` : "0%", background: zoneColor(s.daysLeft), transition: "width 1.2s ease" }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function TrendBadge({ trend }) {
@@ -514,11 +642,12 @@ function StatusBadge({ status }) {
 function Btn({ children, onClick, variant = "default", style, ...rest }) {
   const variants = {
     default: { background: COLORS.panelAlt, color: COLORS.text, border: `1px solid ${COLORS.border}` },
-    primary: { background: COLORS.steel, color: "#fff", border: `1px solid ${COLORS.steel}` },
-    danger: { background: "transparent", color: COLORS.rust, border: `1px solid ${COLORS.rust}55` },
+    primary: { background: COLORS.sage, color: "#fff", border: `1px solid ${COLORS.sage}` },
+    danger: { background: COLORS.rust, color: "#fff", border: `1px solid ${COLORS.rust}` },
+    ghost: { background: "transparent", color: COLORS.text, border: `1px solid ${COLORS.text}` },
   };
   return (
-    <button onClick={onClick} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: "'IBM Plex Sans JP', sans-serif", fontSize: 13, fontWeight: 500, padding: "7px 12px", borderRadius: 5, cursor: "pointer", ...variants[variant], ...style }} {...rest}>
+    <button onClick={onClick} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: "'IBM Plex Sans JP', sans-serif", fontSize: 13, fontWeight: 500, padding: "7px 12px", borderRadius: 4, cursor: "pointer", ...variants[variant], ...style }} {...rest}>
       {children}
     </button>
   );
@@ -528,12 +657,12 @@ function Field({ label, children }) {
   return (<label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: COLORS.textDim }}>{label}{children}</label>);
 }
 
-const inputStyle = { background: "#11151B", border: `1px solid ${COLORS.border}`, borderRadius: 4, padding: "7px 9px", color: COLORS.text, fontSize: 13, fontFamily: "'IBM Plex Sans JP', sans-serif", outline: "none" };
+const inputStyle = { background: "#FFFDF6", border: `1px solid ${COLORS.border}`, borderRadius: 4, padding: "7px 9px", color: COLORS.text, fontSize: 13, fontFamily: "'IBM Plex Sans JP', sans-serif", outline: "none" };
 
 function Panel({ title, children }) {
   return (
-    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 16 }}>
-      <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 13, letterSpacing: 0.5, textTransform: "uppercase", color: COLORS.textDim, marginBottom: 12 }}>{title}</div>
+    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 16 }}>
+      <div style={{ ...HEAD_FONT, fontSize: 13, letterSpacing: "0.12em", color: COLORS.text, marginBottom: 12, paddingBottom: 6, borderBottom: `1px solid ${COLORS.border}` }}>{title}</div>
       {children}
     </div>
   );
@@ -543,7 +672,7 @@ function Empty({ text }) { return (<div style={{ color: COLORS.textDim, fontSize
 
 function StatCard({ label, value, color }) {
   return (
-    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "14px 16px", flex: 1, minWidth: 130 }}>
+    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "14px 16px", flex: 1, minWidth: 130 }}>
       <div style={{ fontSize: 11, color: COLORS.textDim, textTransform: "uppercase" }}>{label}</div>
       <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 26, fontWeight: 600, color: color || COLORS.text, marginTop: 4 }}>{value}</div>
     </div>
@@ -596,10 +725,10 @@ function LockScreen({ onUnlock }) {
     }
   };
   return (
-    <div style={{ fontFamily: "'IBM Plex Sans JP', sans-serif", background: COLORS.bg, color: COLORS.text, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 24, width: "100%", maxWidth: 340 }}>
-        <img src={LOGO_DATA_URI} alt="FEED STOCK GAUGE" style={{ display: "block", width: 220, maxWidth: "100%", height: "auto", margin: "0 auto 16px" }} />
-        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 17, fontWeight: 600 }}>FEED STOCK GAUGE</div>
+    <div style={{ fontFamily: "'IBM Plex Sans JP', sans-serif", ...PAPER_BG, color: COLORS.text, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px double ${COLORS.text}`, borderRadius: 6, padding: 24, width: "100%", maxWidth: 340 }}>
+        <img src={LOGO_DARK_DATA_URI} alt="FEED STOCK GAUGE" style={{ display: "block", width: 240, maxWidth: "100%", height: "auto", margin: "0 auto 16px" }} />
+        <div style={{ ...HEAD_FONT, fontSize: 17, letterSpacing: "0.14em" }}>FEED STOCK GAUGE</div>
         <div style={{ fontSize: 12, color: COLORS.textDim, marginTop: 4, marginBottom: 16 }}>パスコードを入力してください</div>
         <input type="password" value={input} onChange={(e) => { setInput(e.target.value); setFailed(false); }} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} placeholder="パスコード" autoFocus />
         {failed && <div style={{ fontSize: 12, color: COLORS.rust, marginTop: 8 }}>パスコードが違います</div>}
@@ -1362,34 +1491,32 @@ export default function App() {
   }
 
   return (
-    <div style={{ fontFamily: "'IBM Plex Sans JP', sans-serif", background: COLORS.bg, color: COLORS.text, minHeight: "100vh" }}>
+    <div style={{ fontFamily: "'IBM Plex Sans JP', sans-serif", ...PAPER_BG, color: COLORS.text, minHeight: "100vh" }}>
       <style>{`@keyframes fsgFade { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .fsg-card { animation: fsgFade .6s ease both; }
 @keyframes fsgDraw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
 .fsg-spark { stroke-dasharray: 100; animation: fsgDraw 1.4s ease both; }`}</style>
-      <div style={{ padding: "16px 20px", borderBottom: `1px solid ${COLORS.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", background: COLORS.panel, flexWrap: "wrap", gap: 10 }}>
+      <div style={{ padding: "12px 20px", borderBottom: `3px double ${COLORS.text}`, display: "flex", alignItems: "center", justifyContent: "space-between", background: COLORS.panel, flexWrap: "wrap", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <img src={LOGO_MARK_DATA_URI} alt="FEED STOCK GAUGE" style={{ height: 30, width: "auto", display: "block" }} />
-          <div>
-            <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 17, fontWeight: 600 }}>FEED STOCK GAUGE</div>
-            <div style={{ fontSize: 11, color: COLORS.textDim }}>飼料在庫管理</div>
-          </div>
+          <img src={LOGO_MARK_DATA_URI} alt="FEED STOCK GAUGE" style={{ height: 28, width: "auto", display: "block" }} />
+          <div style={{ ...HEAD_FONT, fontSize: 16, letterSpacing: "0.14em" }}>FEED STOCK GAUGE</div>
         </div>
+        <div style={{ fontFamily: MONO, fontSize: 13, fontWeight: 600, letterSpacing: "0.06em", color: COLORS.text }}>{headerDateLabel()}</div>
       </div>
 
       <div style={{ padding: 20, paddingBottom: 92, maxWidth: 1100, margin: "0 auto" }}>
         {cacheSavedAt != null && (
-          <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.amber, fontSize: 12, padding: "6px 10px", marginBottom: 8 }}>
+          <div style={{ background: `${COLORS.amber}1A`, border: `1px solid ${COLORS.amber}66`, borderRadius: 4, color: COLORS.text, fontSize: 12, padding: "6px 10px", marginBottom: 8 }}>
             オフライン：{fmtSavedAt(cacheSavedAt)} 時点のデータを表示中
           </div>
         )}
         {pendingOps.length > 0 && (
-          <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.textDim, fontSize: 12, padding: "6px 10px", marginBottom: 8 }}>
+          <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 4, color: COLORS.text, fontSize: 12, padding: "6px 10px", marginBottom: 8 }}>
             未送信の記録 {pendingOps.length} 件（電波が戻ると自動で送信されます）
           </div>
         )}
         {sesameNotice && (
-          <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.sage, fontSize: 12, padding: "6px 10px", marginBottom: 8, display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <div style={{ background: `${COLORS.sage}14`, border: `1px solid ${COLORS.sage}55`, borderRadius: 4, color: COLORS.text, fontSize: 12, padding: "6px 10px", marginBottom: 8, display: "flex", alignItems: "flex-start", gap: 8 }}>
             <div style={{ flex: 1 }}>
               {sesameNotice.applied.length > 0 && (
                 <div>
@@ -1477,14 +1604,14 @@ export default function App() {
         )}
       </div>
 
-      <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 1200, background: "#10161E", borderTop: `1px solid ${COLORS.border}`, display: "flex" }}>
+      <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 1200, background: COLORS.panel, borderTop: `3px solid ${COLORS.text}`, display: "flex" }}>
         {[["home", "ホーム", HomeIcon], ["weekly", "週間計画", CalendarDays], ["farms", "農家", Warehouse], ["products", "商品", Package], ["alerts", "アラート", AlertTriangle], ["map", "マップ", MapPin], ["follow", "フォロー", ClipboardList], ["priority", "優先", LayoutGrid]].map(([key, label, Icon]) => {
           const active = tab === key;
           return (
-            <button key={key} onClick={() => navigateTo(key)} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", cursor: "pointer", padding: "8px 0 11px", color: active ? COLORS.sage : COLORS.gray }}>
-              {active && <span style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 16, height: 3, borderRadius: 2, background: COLORS.sage }} />}
+            <button key={key} onClick={() => navigateTo(key)} style={{ flex: 1, position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", cursor: "pointer", padding: "8px 0 11px", color: active ? COLORS.sage : COLORS.textDim }}>
+              {active && <span style={{ position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", width: 16, height: 3, borderRadius: 0, background: COLORS.sage }} />}
               <Icon size={17} />
-              <span style={{ fontSize: 10, fontWeight: active ? 700 : 400 }}>{label}</span>
+              <span style={{ fontSize: 10, fontWeight: active ? 800 : 400 }}>{label}</span>
             </button>
           );
         })}
@@ -1508,25 +1635,35 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
   const q = searchQuery.trim();
   const searched = q ? filtered.filter((s) => farmName(s.farmId).includes(q)) : filtered;
 
+  // 残日数が算出できる在庫を残日数の小さい順に（マイナス含む）
+  const byDaysLeft = useMemo(() => enrichedStocks.filter((s) => s.daysLeft != null).sort((a, b) => a.daysLeft - b.daysLeft), [enrichedStocks]);
+  const heroStock = byDaysLeft[0] || null;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <div style={{ display: "flex", alignItems: "stretch", background: `linear-gradient(135deg, ${COLORS.panelAlt}, ${COLORS.panel})`, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "12px 14px" }}>
-        {[
-          [needsThisWeek.length, "今週配達", COLORS.amber],
-          [enrichedStocks.filter((s) => s.status === "critical").length, "3日以内に切れる", COLORS.rust],
-          [enrichedStocks.length, "管理中の在庫", COLORS.text],
-        ].map(([num, label, color], idx) => (
-          <div key={label} style={{ display: "contents" }}>
-            {idx > 0 && <div style={{ width: 1, background: COLORS.border, flexShrink: 0 }} />}
-            <div style={{ flex: 1, textAlign: "center" }}>
-              <CountUp value={num} style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 24, fontWeight: 800, color }} />
-              <div style={{ fontSize: 10, color: COLORS.textDim }}>{label}</div>
+      {heroStock && <HomeHero stock={heroStock} farmName={farmName(heroStock.farmId)} product={productInfo(heroStock.productId)} onSelect={onSelect} />}
+      <div>
+        <div style={{ height: 6, background: COLORS.text, margin: "0 8px 10px" }} />
+        <div style={{ display: "flex", alignItems: "stretch", padding: "4px 0" }}>
+          {[
+            [needsThisWeek.length, "今週配達", COLORS.amber],
+            [enrichedStocks.filter((s) => s.status === "critical").length, "3日以内に切れる", COLORS.rust],
+            [enrichedStocks.length, "管理中の在庫", COLORS.text],
+          ].map(([num, label, color], idx) => (
+            <div key={label} style={{ display: "contents" }}>
+              {idx > 0 && <div style={{ width: 1, background: COLORS.text, opacity: 0.6, flexShrink: 0 }} />}
+              <div style={{ flex: 1, textAlign: "center" }}>
+                <CountUp value={num} style={{ fontFamily: MONO, fontSize: 34, fontWeight: 800, color, lineHeight: 1.1 }} />
+                <div style={{ fontSize: 10, color: COLORS.textDim, letterSpacing: "0.08em", marginTop: 2 }}>{label}</div>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
+        <div style={{ height: 1, background: COLORS.text, margin: "10px 8px 0" }} />
       </div>
       {!priorityLoadFailed && <HomePrioritySummary tasks={priorityTasks || []} onOpen={onOpenPriority} />}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "10px 14px" }}>
+      <HomeStockBars stocks={byDaysLeft.slice(0, 5)} farmName={farmName} productInfo={productInfo} onSelect={onSelect} />
+      <div style={{ display: "flex", alignItems: "center", gap: 8, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "10px 14px" }}>
         <Search size={16} color={COLORS.textDim} />
         <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="農家名で検索" style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: COLORS.text, fontSize: 14, fontFamily: "inherit" }} />
         {searchQuery && (
@@ -1537,10 +1674,10 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
       </div>
       <div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, color: COLORS.textDim, textTransform: "uppercase" }}>農家全体の在庫状況（切れそうな順）</div>
+          <div style={{ ...HEAD_FONT, fontSize: 14, letterSpacing: "0.12em" }}>農家全体の在庫状況（切れそうな順）</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {["all", "thisWeek", "critical", "warning", "ok", "unknown"].map((k) => (
-              <button key={k} onClick={() => setFilterStatus(k)} style={{ fontSize: 11, padding: "4px 9px", borderRadius: 4, cursor: "pointer", background: filterStatus === k ? COLORS.panelAlt : "transparent", border: `1px solid ${COLORS.border}`, color: COLORS.textDim }}>
+              <button key={k} onClick={() => setFilterStatus(k)} style={{ fontSize: 11, padding: "4px 9px", borderRadius: 3, cursor: "pointer", background: filterStatus === k ? COLORS.text : "transparent", border: `1px solid ${filterStatus === k ? COLORS.text : COLORS.border}`, color: filterStatus === k ? COLORS.panel : COLORS.textDim, fontWeight: filterStatus === k ? 700 : 400 }}>
                 {k === "all" ? "すべて" : k === "thisWeek" ? "今週配達" : STATUS_LABEL[k]}
               </button>
             ))}
@@ -1549,7 +1686,7 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {searched.length === 0 && <Empty text={q ? `「${q}」に一致する農家がありません` : "該当する在庫アイテムがありません"} />}
           {searched.map((s, i) => (
-            <div key={s.id} className="fsg-card" onClick={() => onSelect(s.id)} style={{ animationDelay: `${Math.min(i * 60, 600)}ms`, background: needsThisWeekIds.has(s.id) ? `${COLORS.amber}0D` : COLORS.panel, border: needsThisWeekIds.has(s.id) ? `2px solid ${COLORS.amber}` : `1px solid ${COLORS.border}`, borderRadius: 12, padding: "13px 14px", cursor: "pointer" }}>
+            <div key={s.id} className="fsg-card" onClick={() => onSelect(s.id)} style={{ animationDelay: `${Math.min(i * 60, 600)}ms`, background: needsThisWeekIds.has(s.id) ? `${COLORS.amber}0D` : COLORS.panel, border: needsThisWeekIds.has(s.id) ? `2px solid ${COLORS.amber}` : `1px solid ${COLORS.border}`, borderRadius: 6, padding: "13px 14px", cursor: "pointer" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 15 }}>{farmName(s.farmId)}</div>
@@ -1625,9 +1762,9 @@ function WeeklySummaryWidget({ enrichedStocks, farms, onOpenWeekly }) {
   }).length;
 
   return (
-    <div onClick={onOpenWeekly} style={{ cursor: "pointer", background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 14 }}>
+    <div onClick={onOpenWeekly} style={{ cursor: "pointer", background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 14 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, color: COLORS.textDim, textTransform: "uppercase" }}>今週の配送計画</div>
+        <div style={{ ...HEAD_FONT, fontSize: 14 }}>今週の配送計画</div>
         <div style={{ fontSize: 11, color: COLORS.steel }}>週間計画を開く →</div>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -1750,7 +1887,7 @@ function WeeklyPlanView({ enrichedStocks, farms, productInfo, onUpdateVisitDate,
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 16, fontWeight: 600 }}>
+        <div style={{ ...HEAD_FONT, fontSize: 16 }}>
           {fmtDateFull(monday)} 〜 {fmtDateFull(friday)} の配送計画
           {isThisWeek && <span style={{ fontSize: 11, color: COLORS.sage, marginLeft: 8 }}>今週</span>}
         </div>
@@ -1919,8 +2056,8 @@ function WeeklyPlanView({ enrichedStocks, farms, productInfo, onUpdateVisitDate,
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         {byDay.map(({ date, items }) => (
-          <div key={date} style={{ flex: "1 1 180px", minWidth: 180, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 12 }}>
-            <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 13, marginBottom: 8, color: date === todayStr() ? COLORS.sage : COLORS.text }}>
+          <div key={date} style={{ flex: "1 1 180px", minWidth: 180, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 12 }}>
+            <div style={{ ...HEAD_FONT, fontSize: 13, marginBottom: 8, color: date === todayStr() ? COLORS.sage : COLORS.text }}>
               {dayLabels[weekDates.indexOf(date)]}曜日 <span style={{ fontSize: 11, color: COLORS.textDim, fontWeight: 400 }}>{fmtDate(date)}</span>
               {date === todayStr() && <span style={{ fontSize: 10, color: COLORS.sage, marginLeft: 6 }}>本日</span>}
             </div>
@@ -2000,7 +2137,7 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
         <div>
           <div style={{ fontSize: 12, color: COLORS.textDim }}>{farmName}</div>
           <DeliveryWeekdayChips name={farmName} />
-          <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 24, fontWeight: 600 }}><ProductChip name={product.name} large /></div>
+          <div style={{ ...HEAD_FONT, fontSize: 24 }}><ProductChip name={product.name} large /></div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
           <StatusBadge status={stock.status} />
@@ -2024,7 +2161,7 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
         </div>
       )}
       {chartLogs.length >= 2 && (
-        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 14, height: 220, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 14, height: 220, display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
             {[["90d", "直近90日"], ["all", "全期間"]].map(([k, label]) => (
               <button key={k} onClick={() => setChartRange(k)} style={{ fontSize: 11, padding: "3px 8px", borderRadius: 4, cursor: "pointer", background: chartRange === k ? COLORS.panelAlt : "transparent", border: `1px solid ${COLORS.border}`, color: COLORS.textDim }}>{label}</button>
@@ -2033,13 +2170,13 @@ function DetailView({ stock, farmName, product, onBack, onAddLog, onDeleteLog, o
           <div style={{ flex: 1, minHeight: 0 }}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData}>
-                <CartesianGrid stroke={COLORS.border} strokeDasharray="3 3" />
-                <XAxis dataKey="date" stroke={COLORS.textDim} tick={{ fontSize: 11 }} />
-                <YAxis stroke={COLORS.textDim} tick={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, fontSize: 12 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="actual" name="実績" stroke={productColor(product.name)} strokeWidth={2} dot={{ r: 3 }} connectNulls />
-                <Line type="monotone" dataKey="forecast" name="予測" stroke={STATUS_COLOR[stock.status]} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 2 }} connectNulls />
+                <CartesianGrid stroke="#D8CFB8" strokeDasharray="3 3" />
+                <XAxis dataKey="date" stroke="#211D16" tick={{ fontSize: 11, fill: "#211D16" }} />
+                <YAxis stroke="#211D16" tick={{ fontSize: 11, fill: "#211D16" }} />
+                <Tooltip contentStyle={{ background: "#FBF8F0", border: `1px solid ${COLORS.border}`, borderRadius: 4, fontSize: 12, color: "#211D16" }} labelStyle={{ color: "#211D16" }} itemStyle={{ color: "#211D16" }} />
+                <Legend wrapperStyle={{ fontSize: 11, color: "#211D16" }} />
+                <Line type="monotone" dataKey="actual" name="実績" stroke="#2F7D46" strokeWidth={2} dot={{ r: 3 }} connectNulls />
+                <Line type="monotone" dataKey="forecast" name="予測" stroke={stock.status === "critical" ? "#B3402A" : "#D9A441"} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 2 }} connectNulls />
                 {stock.stockoutDate && <ReferenceDot x={fmtDate(stock.stockoutDate)} y={0} r={5} fill={COLORS.rust} stroke="none" />}
                 {(stock.planned_deliveries || []).filter((d) => d.date >= today && d.date <= addDaysStr(today, 13)).map((d) => { const y = projectRemainingOnDate(stock, d.date); return y == null ? null : <ReferenceDot key={d.id || d.date} x={fmtDate(d.date)} y={Math.round(y * 10) / 10} r={4} fill={COLORS.sage} stroke="none" />; })}
               </LineChart>
@@ -2209,7 +2346,7 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
     resetDrag();
   };
 
-  const sortBtnStyle = (active) => ({ background: active ? `${COLORS.steel}22` : "transparent", border: `1px solid ${active ? COLORS.steel : COLORS.border}`, color: active ? COLORS.steel : COLORS.textDim, borderRadius: 5, padding: "6px 10px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" });
+  const sortBtnStyle = (active) => ({ background: active ? `${COLORS.steel}22` : "transparent", border: `1px solid ${active ? COLORS.steel : COLORS.border}`, color: active ? COLORS.steel : COLORS.textDim, borderRadius: 4, padding: "6px 10px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" });
 
   const renderFarmCard = (f, { draggable, showRegion }) => {
     const { items, minItem } = farmItemsMap.get(f.id) || { items: [], minItem: null };
@@ -2217,7 +2354,7 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
     const isDragOver = draggable && dragOverId === f.id && draggedId !== f.id;
     const regionLabel = (f.region || "").trim() || "地域未設定";
     return (
-      <div key={f.id} data-farm-id={draggable ? f.id : undefined} style={{ background: COLORS.panel, border: `1px solid ${isDragOver ? COLORS.steel : COLORS.border}`, borderRadius: 7, padding: 14, opacity: draggable && draggedId === f.id ? 0.4 : 1, transition: "border-color .1s, opacity .1s" }}>
+      <div key={f.id} data-farm-id={draggable ? f.id : undefined} style={{ background: COLORS.panel, border: `1px solid ${isDragOver ? COLORS.steel : COLORS.border}`, borderRadius: 6, padding: 14, opacity: draggable && draggedId === f.id ? 0.4 : 1, transition: "border-color .1s, opacity .1s" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {draggable && (
@@ -2286,7 +2423,7 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
               const remaining = s.projectedRemaining != null ? Math.round(s.projectedRemaining) : (s.latest ? s.latest.remaining : null);
               const color = STATUS_COLOR[s.status];
               return (
-                <div key={s.id} onClick={() => onSelect(s.id)} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, padding: "6px 8px", borderRadius: 5, background: "#11151B", cursor: "pointer", flexWrap: "wrap" }}>
+                <div key={s.id} onClick={() => onSelect(s.id)} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, padding: "6px 8px", borderRadius: 4, background: "#FFFDF6", border: `1px solid ${COLORS.border}`, cursor: "pointer", flexWrap: "wrap" }}>
                   <span style={{ width: 8, height: 8, borderRadius: "50%", background: color, flexShrink: 0 }} />
                   <div style={{ width: 110 }}><ProductChip name={p?.name || "?"} /></div>
                   <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, color: COLORS.text, whiteSpace: "nowrap" }}>{remaining != null ? `${remaining}${unit}` : "―"}</span>
@@ -2349,8 +2486,8 @@ function FarmsView({ data, enrichedStocks, onAddFarm, onAddFarmsBulk, onDeleteFa
         {sortMode === "region" && visibleGroups.map(({ region, farms }) => {
           const isRegionDragOver = dragOverRegion === region && !dragOverId;
           return (
-            <div key={region} data-region={region} style={{ borderRadius: 7, outline: isRegionDragOver ? `1px dashed ${COLORS.steel}` : "none", outlineOffset: 4 }}>
-              <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 13, textTransform: "uppercase", color: COLORS.textDim, marginBottom: 8 }}>
+            <div key={region} data-region={region} style={{ borderRadius: 6, outline: isRegionDragOver ? `2px dashed ${COLORS.steel}` : "none", outlineOffset: 4 }}>
+              <div style={{ ...HEAD_FONT, fontSize: 13, letterSpacing: "0.12em", color: COLORS.text, marginBottom: 8 }}>
                 {region} <span style={{ fontSize: 11, fontWeight: 400 }}>（{farms.length}軒）</span>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8, minHeight: farms.length === 0 ? 40 : undefined }}>
@@ -2490,7 +2627,7 @@ function ProductsView({ data, enrichedStocks, farmName, onAddProduct, onDeletePr
           const open = openProductId === p.id;
           const stocksForProduct = enrichedStocks.filter((s) => s.productId === p.id);
           return (
-            <div key={p.id} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "10px 14px" }}>
+            <div key={p.id} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "10px 14px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div onClick={() => setOpenProductId(open ? null : p.id)} style={{ cursor: "pointer" }}>
                   <ProductChip name={p.name} /> <span style={{ color: COLORS.textDim, fontSize: 12 }}>（単位: {p.unit}）</span>
@@ -2514,7 +2651,7 @@ function ProductAnalysis({ product, stocksForProduct, farmName }) {
   return (
     <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: 16 }}>
       <div>
-        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 12, color: COLORS.textDim, marginBottom: 8, textTransform: "uppercase" }}>農家別消費量ランキング</div>
+        <div style={{ ...HEAD_FONT, fontSize: 12, color: COLORS.text, marginBottom: 8 }}>農家別消費量ランキング</div>
         {ranking.length === 0 ? (<Empty text="使用量を算出できる記録がありません" />) : (
           <table>
             <thead><tr><th>順位</th><th>農家</th><th>1日の使用量</th><th>月あたりの使用量</th><th>現在の残数</th><th>残日数</th></tr></thead>
@@ -2534,15 +2671,15 @@ function ProductAnalysis({ product, stocksForProduct, farmName }) {
         )}
       </div>
       <div>
-        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 12, color: COLORS.textDim, marginBottom: 8, textTransform: "uppercase" }}>月別消費量の推移（全農家合計）</div>
+        <div style={{ ...HEAD_FONT, fontSize: 12, color: COLORS.text, marginBottom: 8 }}>月別消費量の推移（全農家合計）</div>
         {monthly.length === 0 ? (<Empty text="集計できる記録がまだありません" />) : (
           <div style={{ height: 200 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthly}>
-                <CartesianGrid stroke={COLORS.border} strokeDasharray="3 3" />
-                <XAxis dataKey="month" stroke={COLORS.textDim} tick={{ fontSize: 11 }} />
-                <YAxis stroke={COLORS.textDim} tick={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, fontSize: 12 }} formatter={(v) => [`${v}${product.unit}`, "消費量"]} />
+                <CartesianGrid stroke="#D8CFB8" strokeDasharray="3 3" />
+                <XAxis dataKey="month" stroke="#211D16" tick={{ fontSize: 11, fill: "#211D16" }} />
+                <YAxis stroke="#211D16" tick={{ fontSize: 11, fill: "#211D16" }} />
+                <Tooltip contentStyle={{ background: "#FBF8F0", border: `1px solid ${COLORS.border}`, borderRadius: 4, fontSize: 12, color: "#211D16" }} labelStyle={{ color: "#211D16" }} itemStyle={{ color: "#211D16" }} cursor={{ fill: "#EFE8D8" }} formatter={(v) => [`${v}${product.unit}`, "消費量"]} />
                 <Bar dataKey="total" fill={COLORS.sage} radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -2604,7 +2741,7 @@ function AlertsView({ items, enrichedStocks, farmName, productInfo, leadDays, se
           const product = productInfo(s.productId);
           const link = s.stockoutDate ? gcalUrl(`【在庫アラート】${farmName(s.farmId)} / ${product.name}`, s.stockoutDate, `在庫切れ予測日: ${fmtDateFull(s.stockoutDate)}`) : null;
           return (
-            <div key={s.id} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "12px 16px", display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+            <div key={s.id} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "12px 16px", display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
               <div style={{ width: 150 }}>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{farmName(s.farmId)}</div>
                 <div style={{ fontSize: 12, color: COLORS.textDim }}><ProductChip name={product.name} /></div>
@@ -2650,18 +2787,19 @@ function loadLeaflet() {
 
 // ピン色: フォローあり（未完了タスク or follow_text）→赤／在庫アラートあり→黄／その他→青灰
 function mapPinColor(info) {
-  if (info && info.hasFollow) return "#E5484D";
-  if (info && info.stockAlerts && info.stockAlerts.length > 0) return "#D9A544";
-  return "#5C7C99";
+  if (info && info.hasFollow) return MAP_PIN_COLORS.follow;
+  if (info && info.stockAlerts && info.stockAlerts.length > 0) return MAP_PIN_COLORS.alert;
+  return MAP_PIN_COLORS.other;
 }
+const MAP_PIN_COLORS = { follow: "#C8322B", alert: "#C99212", other: "#4A6B84" };
 
 // 画面全体を覆うフォーム用の枠（地図より前面・下部ナビより前面）
 function Overlay({ title, onClose, children }) {
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(0,0,0,.6)", display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "24px 12px" }}>
-      <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 16, width: "100%", maxWidth: 520, display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 1300, background: "rgba(33,29,22,.45)", display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "24px 12px" }}>
+      <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px solid ${COLORS.text}`, borderRadius: 6, padding: 16, width: "100%", maxWidth: 520, display: "flex", flexDirection: "column", gap: 10, color: COLORS.text }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, letterSpacing: 0.5, color: COLORS.textDim }}>{title}</div>
+          <div style={{ ...HEAD_FONT, fontSize: 14, letterSpacing: "0.12em", color: COLORS.text }}>{title}</div>
           <button onClick={onClose} aria-label="閉じる" style={{ background: "transparent", border: "none", color: COLORS.textDim, cursor: "pointer", padding: 2 }}><X size={16} /></button>
         </div>
         {children}
@@ -2781,7 +2919,7 @@ function FarmForm({ initial, onSave, onClose }) {
 
 function MapChip({ active, onClick, children }) {
   return (
-    <button onClick={onClick} style={{ background: active ? COLORS.steel : COLORS.panelAlt, color: active ? "#fff" : COLORS.textDim, border: `1px solid ${active ? COLORS.steel : COLORS.border}`, borderRadius: 14, padding: "5px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "'IBM Plex Sans JP', sans-serif" }}>
+    <button onClick={onClick} style={{ background: active ? COLORS.sage : COLORS.panelAlt, color: active ? "#fff" : COLORS.textDim, border: `1px solid ${active ? COLORS.sage : COLORS.border}`, borderRadius: 3, padding: "5px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "'IBM Plex Sans JP', sans-serif" }}>
       {children}
     </button>
   );
@@ -2899,7 +3037,7 @@ function MapView({ visitFarms, farmInfo, onAddFarm, onUpdateFarm, onDeleteFarm, 
 
   const f = selectedFarm;
   const fInfo = f ? infoOf(f) : null;
-  const linkStyle = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, padding: "7px 12px", borderRadius: 5, textDecoration: "none", background: COLORS.panelAlt, color: COLORS.text, border: `1px solid ${COLORS.border}` };
+  const linkStyle = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, padding: "7px 12px", borderRadius: 4, textDecoration: "none", background: COLORS.panelAlt, color: COLORS.text, border: `1px solid ${COLORS.border}` };
 
   const handleDelete = async () => {
     if (!f) return;
@@ -2910,7 +3048,7 @@ function MapView({ visitFarms, farmInfo, onAddFarm, onUpdateFarm, onDeleteFarm, 
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <style>{`.map-num-icon{background:none;border:none}.map-name-tip{background:#161B22;color:#E6EDF3;border:1px solid #2D333B;font-weight:600}.map-name-tip:before{display:none}`}</style>
+      <style>{`.map-num-icon{background:none;border:none}.map-name-tip{background:#FBF8F0;color:#211D16;border:1px solid #211D16;border-radius:3px;box-shadow:none;font-weight:700}.map-name-tip:before{display:none}`}</style>
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
         <Btn variant="primary" onClick={() => setFarmForm({ initial: null })}><Plus size={14} /> 牧場を追加</Btn>
       </div>
@@ -2927,9 +3065,9 @@ function MapView({ visitFarms, farmInfo, onAddFarm, onUpdateFarm, onDeleteFarm, 
           </span>
         </div>
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 10, fontSize: 11, color: COLORS.textDim }}>
-          {[["#E5484D", "フォローあり"], ["#D9A544", "在庫アラート"], ["#5C7C99", "その他"]].map(([c, label]) => (
+          {[[MAP_PIN_COLORS.follow, "フォローあり"], [MAP_PIN_COLORS.alert, "在庫アラート"], [MAP_PIN_COLORS.other, "その他"]].map(([c, label]) => (
             <span key={label} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-              <span style={{ width: 10, height: 10, borderRadius: "50%", background: c, border: "1px solid #fff" }} />{label}
+              <span style={{ width: 10, height: 10, borderRadius: "50%", background: c, border: `1px solid ${COLORS.text}` }} />{label}
             </span>
           ))}
         </div>
@@ -2938,11 +3076,11 @@ function MapView({ visitFarms, farmInfo, onAddFarm, onUpdateFarm, onDeleteFarm, 
 
       {loadError && <div style={{ color: COLORS.rust, fontSize: 12 }}>{loadError}</div>}
       <div style={{ position: "relative", zIndex: 0 }}>
-        <div ref={mapDivRef} style={{ height: "55vh", borderRadius: 8, border: `1px solid ${COLORS.border}`, background: COLORS.panelAlt, overflow: "hidden" }} />
+        <div ref={mapDivRef} style={{ height: "55vh", borderRadius: 6, border: `1px solid ${COLORS.border}`, background: COLORS.panelAlt, overflow: "hidden" }} />
       </div>
 
       {f ? (
-        <div ref={detailRef} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 16, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div ref={detailRef} style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 16, display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
             <div>
               <div style={{ fontWeight: 700, fontSize: 16 }}>{`No.${allFarms.indexOf(f) + 1} `}{f.name}</div>
@@ -2954,13 +3092,13 @@ function MapView({ visitFarms, farmInfo, onAddFarm, onUpdateFarm, onDeleteFarm, 
           <div style={{ fontSize: 13 }}>
             <span style={{ color: COLORS.textDim }}>フォロー：</span>
             {fInfo.openTasks.length > 0 ? (
-              <ul style={{ margin: "2px 0 0", paddingLeft: 18, color: "#F08A8D" }}>
+              <ul style={{ margin: "2px 0 0", paddingLeft: 18, color: COLORS.rust }}>
                 {fInfo.openTasks.map((t) => (
                   <li key={t.id}>{t.title}{t.due_date ? `（期限 ${fmtDateFull(t.due_date)}）` : ""}</li>
                 ))}
               </ul>
             ) : f.follow_text ? (
-              <span style={{ color: "#F08A8D" }}>{f.follow_text}{f.follow_due ? `（期限 ${fmtDateFull(f.follow_due)}）` : ""}</span>
+              <span style={{ color: COLORS.rust }}>{f.follow_text}{f.follow_due ? `（期限 ${fmtDateFull(f.follow_due)}）` : ""}</span>
             ) : (
               <span>なし</span>
             )}
@@ -3115,7 +3253,7 @@ function TaskCard({ task, notes, onUpdate, onEdit, onDelete, onAddNote, onDelete
   };
 
   return (
-    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "13px 14px", display: "flex", flexDirection: "column", gap: 6, opacity: task.status === "done" ? 0.75 : 1 }}>
+    <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: "13px 14px", display: "flex", flexDirection: "column", gap: 6, opacity: task.status === "done" ? 0.75 : 1 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 12, color: COLORS.textDim }}>{task.customer}</div>
@@ -3123,7 +3261,7 @@ function TaskCard({ task, notes, onUpdate, onEdit, onDelete, onAddNote, onDelete
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
           {task.kind === "delivery" && (
-            <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: COLORS.steel, color: "#fff" }}>配送</span>
+            <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 3, background: COLORS.steel, color: "#fff" }}>配送</span>
           )}
           <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600, padding: "3px 8px", borderRadius: 3, border: `1px solid ${statusColor}`, color: statusColor, background: `${statusColor}1A` }}>
             <span style={{ width: 6, height: 6, borderRadius: "50%", background: statusColor }} />{TASK_STATUS_LABEL[task.status] || task.status}
@@ -3285,10 +3423,10 @@ function FollowView({ tasks, notes, visitFarms, draft, onConsumeDraft, onAddTask
 
 // ===== 優先順位マトリクス: priority_tasks を緊急度×重要度の4象限で表示・編集 =====
 const PRIORITY_QUADRANTS = [
-  { q: 1, name: "すぐやる", axis: "重要×緊急", color: COLORS.rust },
-  { q: 2, name: "計画してやる", axis: "重要×緊急でない", color: COLORS.sage },
-  { q: 3, name: "手早く済ませる", axis: "緊急×重要でない", color: COLORS.amber },
-  { q: 4, name: "やらない・保留", axis: "どちらでもない", color: COLORS.gray || COLORS.textDim },
+  { q: 1, name: "すぐやる", axis: "重要×緊急", color: COLORS.rust, tint: "#F7E8E2" },
+  { q: 2, name: "計画してやる", axis: "重要×緊急でない", color: COLORS.sage, tint: "#E6F0E4" },
+  { q: 3, name: "手早く済ませる", axis: "緊急×重要でない", color: COLORS.amber, tint: "#F6ECD4" },
+  { q: 4, name: "やらない・保留", axis: "どちらでもない", color: COLORS.gray || COLORS.textDim, tint: "#ECE8DE" },
 ];
 const QUADRANT_MARKS = ["", "①", "②", "③", "④"];
 function quadrantInfo(q) { return PRIORITY_QUADRANTS.find((x) => x.q === Number(q)) || PRIORITY_QUADRANTS[1]; }
@@ -3343,25 +3481,31 @@ function HomePrioritySummary({ tasks, onOpen }) {
   const nearDueCount = q1Open.filter((t) => { const d = priorityDaysLeft(t.due_date); return d != null && d <= 3; }).length;
   const reviewCount = tasks.filter(isReviewDue).length;
   const top = q1Open.slice(0, 3);
-  const mono = { fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700 };
+  const mono = { fontFamily: MONO, fontWeight: 700 };
   return (
-    <div onClick={onOpen} style={{ cursor: "pointer", background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderLeft: `3px solid ${COLORS.rust}`, borderRadius: 7, padding: "10px 14px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, color: COLORS.textDim, textTransform: "uppercase" }}>今日の要点・優先マトリクス</div>
-        <div style={{ fontSize: 11, color: COLORS.steel }}>優先を開く →</div>
+    <div onClick={onOpen} style={{ cursor: "pointer" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap", paddingBottom: 6, borderBottom: `2px solid ${COLORS.text}` }}>
+        <div style={{ ...HEAD_FONT, fontSize: 14, letterSpacing: "0.35em" }}>
+          今日の優先①<span style={{ fontFamily: MONO, color: COLORS.rust, marginLeft: 4, letterSpacing: 0 }}>{q1Open.length}</span><span style={{ fontSize: 11, color: COLORS.rust, letterSpacing: 0 }}>件</span>
+        </div>
+        <div style={{ fontSize: 11, color: COLORS.sage, fontWeight: 700 }}>優先を開く →</div>
       </div>
-      <div style={{ fontSize: 12, marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
-        <span><span style={{ color: COLORS.rust, fontWeight: 700 }}>①</span> 未完了 <span style={mono}>{q1Open.length}</span>件（うち期限間近 <span style={{ ...mono, color: nearDueCount > 0 ? COLORS.amber : COLORS.text }}>{nearDueCount}</span>件）</span>
+      <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 5, display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <span>期限間近 <span style={{ ...mono, color: nearDueCount > 0 ? COLORS.rust : COLORS.text }}>{nearDueCount}</span>件</span>
         <span>見直し <span style={{ ...mono, color: reviewCount > 0 ? COLORS.sage : COLORS.text }}>{reviewCount}</span>件</span>
       </div>
       {top.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
-          {top.map((t) => (
-            <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-              <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{t.title}</span>
-              <DueBadge dueDate={t.due_date} />
-            </div>
-          ))}
+        <div style={{ display: "flex", flexDirection: "column", marginTop: 2 }}>
+          {top.map((t) => {
+            const days = priorityDaysLeft(t.due_date);
+            const near = days != null && days <= 3;
+            return (
+              <div key={t.id} style={{ display: "flex", alignItems: "baseline", gap: 8, fontSize: 13, padding: "8px 0", borderBottom: `1px solid ${COLORS.border}` }}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{t.title}</span>
+                {t.due_date && <span style={{ flexShrink: 0, fontFamily: MONO, fontSize: 12, fontWeight: near ? 800 : 500, color: near ? COLORS.rust : COLORS.textDim }}>{fmtDueMD(t.due_date)}</span>}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -3425,7 +3569,7 @@ function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete, followTasks,
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {loadFailed && (
-        <div style={{ background: COLORS.panelAlt, border: `1px solid ${COLORS.border}`, borderRadius: 5, color: COLORS.amber, fontSize: 12, padding: "6px 10px" }}>
+        <div style={{ background: `${COLORS.amber}1A`, border: `1px solid ${COLORS.amber}66`, borderRadius: 4, color: COLORS.text, fontSize: 12, padding: "6px 10px" }}>
           優先順位テーブルが未作成です（SQLの実行待ち）
         </div>
       )}
@@ -3456,7 +3600,7 @@ function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete, followTasks,
         ))}
       </div>
       {doneThisWeek.length > 0 && (
-        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px solid ${COLORS.sage}`, borderRadius: 7, padding: "8px 12px" }}>
+        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px solid ${COLORS.sage}`, borderRadius: 6, padding: "8px 12px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.sage }}>今週終わらせたこと</div>
             <div style={{ fontSize: 11, color: COLORS.textDim }}>今週<span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, color: COLORS.text }}>{doneThisWeek.length}</span>件完了</div>
@@ -3486,11 +3630,11 @@ function QuadrantPanel({ quadrant, open, done, followItems, onOpenFollow, dragOv
   const c = quadrant.color;
   const reviewCount = open.filter(isReviewDue).length;
   return (
-    <div data-quadrant={quadrant.q} style={{ minWidth: 0, background: COLORS.panel, border: `1px solid ${dragOver ? c : COLORS.border}`, borderTop: `3px solid ${c}`, boxShadow: dragOver ? `0 0 0 2px ${c}` : "none", borderRadius: 7, display: "flex", flexDirection: "column", transition: "box-shadow .1s, border-color .1s" }}>
-      <div style={{ padding: "8px 10px", background: `${c}14`, borderBottom: `1px solid ${COLORS.border}`, display: "flex", alignItems: "flex-start", gap: 7 }}>
-        <span style={{ flexShrink: 0, width: 20, height: 20, borderRadius: "50%", background: c, color: "#11151B", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{quadrant.q}</span>
+    <div data-quadrant={quadrant.q} style={{ minWidth: 0, background: quadrant.tint, border: `1px solid ${c}`, borderTop: `3px solid ${c}`, outline: dragOver ? `3px dashed ${COLORS.text}` : "none", outlineOffset: 2, borderRadius: 6, display: "flex", flexDirection: "column" }}>
+      <div style={{ padding: "8px 10px", borderBottom: `1px solid ${c}55`, display: "flex", alignItems: "flex-start", gap: 7 }}>
+        <span style={{ flexShrink: 0, width: 20, height: 20, borderRadius: "50%", background: c, color: "#fff", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{quadrant.q}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: c, overflowWrap: "anywhere" }}>{quadrant.name}</div>
+          <div style={{ ...HEAD_FONT, fontSize: 13, letterSpacing: "0.1em", color: COLORS.text, overflowWrap: "anywhere" }}>{quadrant.name}</div>
           <div style={{ fontSize: 10, color: COLORS.textDim }}>{quadrant.axis}</div>
           {reviewCount > 0 && <div style={{ fontSize: 10, color: COLORS.sage, fontWeight: 600 }}>見直し{reviewCount}件</div>}
         </div>
@@ -3508,7 +3652,7 @@ function QuadrantPanel({ quadrant, open, done, followItems, onOpenFollow, dragOv
                 key={`follow-${f.id}`}
                 type="button"
                 onClick={onOpenFollow}
-                style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: `1px dashed ${COLORS.border}`, borderRadius: 5, padding: "5px 7px", marginBottom: 4, cursor: "pointer", color: COLORS.text, fontFamily: "'IBM Plex Sans JP', sans-serif" }}
+                style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: `1px dashed ${COLORS.textDim}`, borderRadius: 4, padding: "5px 7px", marginBottom: 4, cursor: "pointer", color: COLORS.text, fontFamily: "'IBM Plex Sans JP', sans-serif" }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 9, fontWeight: 700, padding: "1px 5px", borderRadius: 3, border: `1px solid ${COLORS.steel}`, color: COLORS.steel }}>フォロー</span>
@@ -3561,7 +3705,7 @@ function PriorityTaskRow({ task, quadrant, drag, onToggle, onPromote, onEdit }) 
         {(dueColor || nearDue || review) && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 }}>
             {review && (
-              <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3, background: COLORS.sage, color: "#11151B" }}>見直し</span>
+              <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3, background: `${COLORS.sage}22`, color: COLORS.sage, border: `1px solid ${COLORS.sage}88` }}>見直し</span>
             )}
             {dueColor && (
               <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 3, border: `1px solid ${dueColor}`, color: dueColor, background: `${dueColor}1A` }}>{fmtDueMD(task.due_date)}</span>
@@ -3621,7 +3765,7 @@ function PriorityTaskForm({ initial, onSave, onDelete, onClose }) {
                 key={qd.q}
                 type="button"
                 onClick={() => setQuadrant(qd.q)}
-                style={{ textAlign: "left", padding: "7px 9px", borderRadius: 5, cursor: "pointer", fontFamily: "'IBM Plex Sans JP', sans-serif", border: `1px solid ${active ? qd.color : COLORS.border}`, background: active ? qd.color : COLORS.panelAlt, color: active ? "#11151B" : COLORS.text }}
+                style={{ textAlign: "left", padding: "7px 9px", borderRadius: 4, cursor: "pointer", fontFamily: "'IBM Plex Sans JP', sans-serif", border: `1px solid ${active ? qd.color : COLORS.border}`, background: active ? qd.tint : COLORS.panelAlt, color: COLORS.text, outline: active ? `1px solid ${qd.color}` : "none" }}
               >
                 <div style={{ fontSize: 13, fontWeight: 700 }}>{QUADRANT_MARKS[qd.q]} {qd.name}</div>
                 <div style={{ fontSize: 10, opacity: active ? 0.8 : 0.7 }}>{qd.axis}</div>

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import deliveryWeekdays from "./delivery-weekdays.json";
+import { LOGO_DATA_URI, LOGO_MARK_DATA_URI } from "./logo-data.js";
 
 // 簡易パスコード保護: Vercelの環境変数 NEXT_PUBLIC_APP_PASSCODE が設定されている場合のみ有効。
 // 未設定なら従来どおり素通りする。あくまで簡易的な抑止であり、本格的な認証ではない。
@@ -597,6 +598,7 @@ function LockScreen({ onUnlock }) {
   return (
     <div style={{ fontFamily: "'IBM Plex Sans JP', sans-serif", background: COLORS.bg, color: COLORS.text, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
       <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: 24, width: "100%", maxWidth: 340 }}>
+        <img src={LOGO_DATA_URI} alt="FEED STOCK GAUGE" style={{ display: "block", width: 220, maxWidth: "100%", height: "auto", margin: "0 auto 16px" }} />
         <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 17, fontWeight: 600 }}>FEED STOCK GAUGE</div>
         <div style={{ fontSize: 12, color: COLORS.textDim, marginTop: 4, marginBottom: 16 }}>パスコードを入力してください</div>
         <input type="password" value={input} onChange={(e) => { setInput(e.target.value); setFailed(false); }} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} placeholder="パスコード" autoFocus />
@@ -1302,22 +1304,39 @@ export default function App() {
   // ---- 優先順位マトリクス（priority_tasks）: オンライン時のみ書き込み。follow_tasks とは連携しない ----
   const addPriorityTask = async (payload) => {
     if (!requireOnline()) return false;
+    let warn = null;
     try {
       const id = await nextIdFor("priority_tasks");
       const now = new Date().toISOString();
-      const { error: err } = await supabase.from("priority_tasks").insert({ id, done: false, ...payload, created_at: now, updated_at: now });
+      let { error: err } = await supabase.from("priority_tasks").insert({ id, done: false, ...payload, created_at: now, updated_at: now });
+      // review_date / completed_at 列が未作成でも追加できるよう、その2列を除いて1回だけ再試行
+      if (err && ("review_date" in payload || "completed_at" in payload)) {
+        const { review_date, completed_at, ...rest } = payload;
+        const retry = await supabase.from("priority_tasks").insert({ id, done: false, ...rest, created_at: now, updated_at: now });
+        err = retry.error;
+        if (!err && review_date != null) warn = "見直し日の保存に失敗しました（SQL未実行の可能性）";
+      }
       if (err) throw err;
     } catch (e) { setError("優先タスクの追加に失敗: " + e.message); return false; }
-    setError(null);
+    setError(warn);
     await fetchPriorityTasks();
     return true;
   };
   // 編集・象限移動・完了切替の共通入口
+  // review_date / completed_at 列が未作成（SQL未実行）でも止まらないよう、その2列を除いて1回だけ再試行する
   const updatePriorityTask = async (id, patch) => {
     if (!requireOnline()) return false;
-    const { error: err } = await supabase.from("priority_tasks").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+    const now = new Date().toISOString();
+    let { error: err } = await supabase.from("priority_tasks").update({ ...patch, updated_at: now }).eq("id", id);
+    let warn = null;
+    if (err && ("review_date" in patch || "completed_at" in patch)) {
+      const { review_date, completed_at, ...rest } = patch;
+      const retry = await supabase.from("priority_tasks").update({ ...rest, updated_at: now }).eq("id", id);
+      err = retry.error;
+      if (!err && review_date != null) warn = "見直し日の保存に失敗しました（SQL未実行の可能性）";
+    }
     if (err) { setError("優先タスクの更新に失敗: " + err.message); return false; }
-    setError(null);
+    setError(warn);
     await fetchPriorityTasks();
     return true;
   };
@@ -1350,9 +1369,7 @@ export default function App() {
 .fsg-spark { stroke-dasharray: 100; animation: fsgDraw 1.4s ease both; }`}</style>
       <div style={{ padding: "16px 20px", borderBottom: `1px solid ${COLORS.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", background: COLORS.panel, flexWrap: "wrap", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 30, height: 30, borderRadius: 6, background: COLORS.sage, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Gauge size={17} color="#11151B" />
-          </div>
+          <img src={LOGO_MARK_DATA_URI} alt="FEED STOCK GAUGE" style={{ height: 30, width: "auto", display: "block" }} />
           <div>
             <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 17, fontWeight: 600 }}>FEED STOCK GAUGE</div>
             <div style={{ fontSize: 11, color: COLORS.textDim }}>飼料在庫管理</div>
@@ -1398,7 +1415,7 @@ export default function App() {
 
         {tab === "home" && !selectedStockId && (
           <>
-            <HomeView enrichedStocks={sortedByUrgency} farmName={farmName} productInfo={productInfo} filterStatus={filterStatus} setFilterStatus={setFilterStatus} farms={data.farms} onUpdateVisitDate={updateFarmVisitDate} onSelect={(id) => navigateTo("detail", id)} />
+            <HomeView enrichedStocks={sortedByUrgency} farmName={farmName} productInfo={productInfo} filterStatus={filterStatus} setFilterStatus={setFilterStatus} farms={data.farms} onUpdateVisitDate={updateFarmVisitDate} onSelect={(id) => navigateTo("detail", id)} priorityTasks={priorityTasks} priorityLoadFailed={priorityLoadFailed} onOpenPriority={() => navigateTo("priority")} />
           </>
         )}
         {tab === "detail" && selectedStock && (
@@ -1454,6 +1471,8 @@ export default function App() {
             onAdd={addPriorityTask}
             onUpdate={updatePriorityTask}
             onDelete={deletePriorityTask}
+            followTasks={data.followTasks || []}
+            onOpenFollow={() => navigateTo("follow")}
           />
         )}
       </div>
@@ -1474,7 +1493,7 @@ export default function App() {
   );
 }
 
-function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilterStatus, farms, onUpdateVisitDate, onSelect }) {
+function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilterStatus, farms, onUpdateVisitDate, onSelect, priorityTasks, priorityLoadFailed, onOpenPriority }) {
   const [searchQuery, setSearchQuery] = useState("");
 
   const sunday = useMemo(() => getSundayOf(todayStr()), []);
@@ -1506,6 +1525,7 @@ function HomeView({ enrichedStocks, farmName, productInfo, filterStatus, setFilt
           </div>
         ))}
       </div>
+      {!priorityLoadFailed && <HomePrioritySummary tasks={priorityTasks || []} onOpen={onOpenPriority} />}
       <div style={{ display: "flex", alignItems: "center", gap: 8, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 7, padding: "10px 14px" }}>
         <Search size={16} color={COLORS.textDim} />
         <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="農家名で検索" style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: COLORS.text, fontSize: 14, fontFamily: "inherit" }} />
@@ -3297,9 +3317,62 @@ function comparePriorityTasks(a, b) {
   return Number(a.id) - Number(b.id);
 }
 
-function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete }) {
+// 見直し対象：review_date が今日以前の未完了タスク
+function isReviewDue(t) {
+  return !!(t && !t.done && t.review_date && String(t.review_date).slice(0, 10) <= todayStr());
+}
+// 象限内の並び：見直し対象 → 期限順 → その他
+function compareQuadrantTasks(a, b) {
+  const ra = isReviewDue(a) ? 0 : 1;
+  const rb = isReviewDue(b) ? 0 : 1;
+  if (ra !== rb) return ra - rb;
+  return comparePriorityTasks(a, b);
+}
+const WEEK_MS = 7 * 86400000;
+
+function DueBadge({ dueDate }) {
+  const days = priorityDaysLeft(dueDate);
+  if (days == null) return null;
+  const c = days <= 0 ? COLORS.rust : days <= 3 ? COLORS.amber : COLORS.textDim;
+  return <span style={{ flexShrink: 0, fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 3, border: `1px solid ${c}`, color: c, background: `${c}1A` }}>{fmtDueMD(dueDate)}</span>;
+}
+
+// ホーム：優先マトリクス①の要点（タップで優先タブへ）
+function HomePrioritySummary({ tasks, onOpen }) {
+  const q1Open = tasks.filter((t) => !t.done && quadrantInfo(t.quadrant).q === 1).sort(comparePriorityTasks);
+  const nearDueCount = q1Open.filter((t) => { const d = priorityDaysLeft(t.due_date); return d != null && d <= 3; }).length;
+  const reviewCount = tasks.filter(isReviewDue).length;
+  const top = q1Open.slice(0, 3);
+  const mono = { fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700 };
+  return (
+    <div onClick={onOpen} style={{ cursor: "pointer", background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderLeft: `3px solid ${COLORS.rust}`, borderRadius: 7, padding: "10px 14px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontFamily: "'Oswald', sans-serif", fontSize: 14, color: COLORS.textDim, textTransform: "uppercase" }}>今日の要点・優先マトリクス</div>
+        <div style={{ fontSize: 11, color: COLORS.steel }}>優先を開く →</div>
+      </div>
+      <div style={{ fontSize: 12, marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <span><span style={{ color: COLORS.rust, fontWeight: 700 }}>①</span> 未完了 <span style={mono}>{q1Open.length}</span>件（うち期限間近 <span style={{ ...mono, color: nearDueCount > 0 ? COLORS.amber : COLORS.text }}>{nearDueCount}</span>件）</span>
+        <span>見直し <span style={{ ...mono, color: reviewCount > 0 ? COLORS.sage : COLORS.text }}>{reviewCount}</span>件</span>
+      </div>
+      {top.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 8 }}>
+          {top.map((t) => (
+            <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{t.title}</span>
+              <DueBadge dueDate={t.due_date} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete, followTasks, onOpenFollow }) {
   const [showDone, setShowDone] = useState(false);
   const [form, setForm] = useState(null); // null | { initial }
+  const [draggedId, setDraggedId] = useState(null);
+  const [dragOverQuadrant, setDragOverQuadrant] = useState(null);
 
   const byQuadrant = useMemo(() => {
     const m = new Map(PRIORITY_QUADRANTS.map((x) => [x.q, { open: [], done: [] }]));
@@ -3307,9 +3380,46 @@ function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete }) {
       const bucket = m.get(quadrantInfo(t.quadrant).q);
       (t.done ? bucket.done : bucket.open).push(t);
     });
-    m.forEach((b) => { b.open.sort(comparePriorityTasks); b.done.sort(comparePriorityTasks); });
+    m.forEach((b) => { b.open.sort(compareQuadrantTasks); b.done.sort(comparePriorityTasks); });
     return m;
   }, [tasks]);
+
+  // ①に参照表示するフォロータスク（未完了・期限3日以内／期限切れ含む）
+  const followNearDue = useMemo(() => (followTasks || [])
+    .filter((t) => t.status !== "done" && t.due_date && priorityDaysLeft(t.due_date) <= 3)
+    .sort(compareTasksByDue), [followTasks]);
+
+  // 今週終わらせたこと（completed_at が直近7日以内の完了タスク）
+  const doneThisWeek = useMemo(() => {
+    const now = Date.now();
+    return (tasks || [])
+      .filter((t) => t.done && t.completed_at && now - new Date(t.completed_at).getTime() <= WEEK_MS)
+      .sort((a, b) => new Date(b.completed_at) - new Date(a.completed_at));
+  }, [tasks]);
+
+  // ドラッグで象限移動（農家タブと同じ setPointerCapture + elementFromPoint 方式）
+  const resetDrag = () => { setDraggedId(null); setDragOverQuadrant(null); };
+  const drag = {
+    draggedId,
+    start: (e, t) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDraggedId(t.id); },
+    move: (e, t) => {
+      if (draggedId !== t.id) return;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const qEl = el?.closest("[data-quadrant]");
+      const q = qEl ? Number(qEl.getAttribute("data-quadrant")) : null;
+      setDragOverQuadrant((cur) => (cur === q ? cur : q));
+    },
+    end: (e, t) => {
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
+      const target = dragOverQuadrant;
+      const wasDragging = draggedId === t.id;
+      resetDrag();
+      if (!wasDragging || target == null) return;
+      if (target === quadrantInfo(t.quadrant).q) return;
+      onUpdate(t.id, { quadrant: target });
+    },
+    cancel: resetDrag,
+  };
 
   const axisLabel = { fontSize: 11, color: COLORS.textDim, textAlign: "center", letterSpacing: 0.5 };
   return (
@@ -3334,12 +3444,32 @@ function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete }) {
             quadrant={qd}
             open={byQuadrant.get(qd.q).open}
             done={showDone ? byQuadrant.get(qd.q).done : []}
-            onToggle={(t) => onUpdate(t.id, { done: !t.done })}
+            followItems={qd.q === 1 ? followNearDue : []}
+            onOpenFollow={onOpenFollow}
+            dragOver={draggedId != null && dragOverQuadrant === qd.q}
+            drag={drag}
+            onToggle={(t) => onUpdate(t.id, t.done ? { done: false, completed_at: null } : { done: true, completed_at: new Date().toISOString() })}
+            onPromote={(t) => onUpdate(t.id, { quadrant: 1 })}
             onEdit={(t) => setForm({ initial: t })}
             onAddHere={() => setForm({ initial: { quadrant: qd.q } })}
           />
         ))}
       </div>
+      {doneThisWeek.length > 0 && (
+        <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px solid ${COLORS.sage}`, borderRadius: 7, padding: "8px 12px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.sage }}>今週終わらせたこと</div>
+            <div style={{ fontSize: 11, color: COLORS.textDim }}>今週<span style={{ fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, color: COLORS.text }}>{doneThisWeek.length}</span>件完了</div>
+          </div>
+          {doneThisWeek.map((t) => (
+            <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${COLORS.border}55`, fontSize: 13 }}>
+              <Check size={13} color={COLORS.sage} style={{ flexShrink: 0 }} />
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{t.title}</span>
+              <span style={{ flexShrink: 0, fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: COLORS.textDim }}>{fmtDate(t.completed_at)}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {form && (
         <PriorityTaskForm
           initial={form.initial}
@@ -3352,22 +3482,44 @@ function MatrixView({ tasks, loadFailed, onAdd, onUpdate, onDelete }) {
   );
 }
 
-function QuadrantPanel({ quadrant, open, done, onToggle, onEdit, onAddHere }) {
+function QuadrantPanel({ quadrant, open, done, followItems, onOpenFollow, dragOver, drag, onToggle, onPromote, onEdit, onAddHere }) {
   const c = quadrant.color;
+  const reviewCount = open.filter(isReviewDue).length;
   return (
-    <div style={{ minWidth: 0, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderTop: `3px solid ${c}`, borderRadius: 7, display: "flex", flexDirection: "column" }}>
+    <div data-quadrant={quadrant.q} style={{ minWidth: 0, background: COLORS.panel, border: `1px solid ${dragOver ? c : COLORS.border}`, borderTop: `3px solid ${c}`, boxShadow: dragOver ? `0 0 0 2px ${c}` : "none", borderRadius: 7, display: "flex", flexDirection: "column", transition: "box-shadow .1s, border-color .1s" }}>
       <div style={{ padding: "8px 10px", background: `${c}14`, borderBottom: `1px solid ${COLORS.border}`, display: "flex", alignItems: "flex-start", gap: 7 }}>
         <span style={{ flexShrink: 0, width: 20, height: 20, borderRadius: "50%", background: c, color: "#11151B", fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{quadrant.q}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 13, fontWeight: 700, color: c, overflowWrap: "anywhere" }}>{quadrant.name}</div>
           <div style={{ fontSize: 10, color: COLORS.textDim }}>{quadrant.axis}</div>
+          {reviewCount > 0 && <div style={{ fontSize: 10, color: COLORS.sage, fontWeight: 600 }}>見直し{reviewCount}件</div>}
         </div>
         <span style={{ flexShrink: 0, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, color: open.length > 0 ? COLORS.text : COLORS.textDim }}>{open.length}</span>
       </div>
       <div style={{ flex: 1, padding: "4px 8px", display: "flex", flexDirection: "column" }}>
-        {open.length === 0 && done.length === 0 && <div style={{ color: COLORS.textDim, fontSize: 11, padding: "8px 2px", fontStyle: "italic" }}>なし</div>}
-        {open.map((t) => <PriorityTaskRow key={t.id} task={t} quadrant={quadrant} onToggle={onToggle} onEdit={onEdit} />)}
-        {done.map((t) => <PriorityTaskRow key={t.id} task={t} quadrant={quadrant} onToggle={onToggle} onEdit={onEdit} />)}
+        {open.length === 0 && done.length === 0 && followItems.length === 0 && <div style={{ color: COLORS.textDim, fontSize: 11, padding: "8px 2px", fontStyle: "italic" }}>なし</div>}
+        {open.map((t) => <PriorityTaskRow key={t.id} task={t} quadrant={quadrant} drag={drag} onToggle={onToggle} onPromote={onPromote} onEdit={onEdit} />)}
+        {done.map((t) => <PriorityTaskRow key={t.id} task={t} quadrant={quadrant} drag={drag} onToggle={onToggle} onPromote={onPromote} onEdit={onEdit} />)}
+        {followItems.length > 0 && (
+          <div style={{ marginTop: 6, paddingTop: 4 }}>
+            <div style={{ fontSize: 10, color: COLORS.textDim, marginBottom: 3 }}>フォロー期限間近</div>
+            {followItems.map((f) => (
+              <button
+                key={`follow-${f.id}`}
+                type="button"
+                onClick={onOpenFollow}
+                style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: `1px dashed ${COLORS.border}`, borderRadius: 5, padding: "5px 7px", marginBottom: 4, cursor: "pointer", color: COLORS.text, fontFamily: "'IBM Plex Sans JP', sans-serif" }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 9, fontWeight: 700, padding: "1px 5px", borderRadius: 3, border: `1px solid ${COLORS.steel}`, color: COLORS.steel }}>フォロー</span>
+                  {f.customer && <span style={{ fontSize: 11, color: COLORS.textDim, overflowWrap: "anywhere" }}>{f.customer}</span>}
+                  <DueBadge dueDate={f.due_date} />
+                </div>
+                <div style={{ fontSize: 12, lineHeight: 1.4, marginTop: 2, overflowWrap: "anywhere" }}>{f.title}</div>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <button onClick={onAddHere} style={{ background: "transparent", border: "none", borderTop: `1px solid ${COLORS.border}`, color: c, cursor: "pointer", fontSize: 12, padding: "7px 0", fontFamily: "'IBM Plex Sans JP', sans-serif" }}>
         ＋ 追加
@@ -3376,12 +3528,24 @@ function QuadrantPanel({ quadrant, open, done, onToggle, onEdit, onAddHere }) {
   );
 }
 
-function PriorityTaskRow({ task, quadrant, onToggle, onEdit }) {
+function PriorityTaskRow({ task, quadrant, drag, onToggle, onPromote, onEdit }) {
   const days = priorityDaysLeft(task.due_date);
   const dueColor = days == null ? null : days <= 0 ? COLORS.rust : days <= 3 ? COLORS.amber : COLORS.textDim;
   const nearDue = !task.done && days != null && days <= 3 && (quadrant.q === 2 || quadrant.q === 4);
+  const review = isReviewDue(task);
+  const dragging = drag.draggedId === task.id;
   return (
-    <div style={{ display: "flex", alignItems: "flex-start", gap: 7, padding: "6px 0", borderBottom: `1px solid ${COLORS.border}55`, opacity: task.done ? 0.55 : 1 }}>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 5, padding: "6px 0", borderBottom: `1px solid ${COLORS.border}55`, opacity: dragging ? 0.4 : task.done ? 0.55 : 1, transition: "opacity .1s" }}>
+      <span
+        onPointerDown={(e) => drag.start(e, task)}
+        onPointerMove={(e) => drag.move(e, task)}
+        onPointerUp={(e) => drag.end(e, task)}
+        onPointerCancel={drag.cancel}
+        aria-label="ドラッグして象限を移動"
+        style={{ flexShrink: 0, cursor: "grab", color: COLORS.textDim, display: "flex", touchAction: "none", marginTop: 1 }}
+      >
+        <GripVertical size={15} />
+      </span>
       <input
         type="checkbox"
         checked={!!task.done}
@@ -3394,13 +3558,21 @@ function PriorityTaskRow({ task, quadrant, onToggle, onEdit }) {
           {task.title}
         </button>
         {task.note && <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 2, overflowWrap: "anywhere", whiteSpace: "pre-wrap", textDecoration: task.done ? "line-through" : "none" }}>{task.note}</div>}
-        {(dueColor || nearDue) && (
+        {(dueColor || nearDue || review) && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 }}>
+            {review && (
+              <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3, background: COLORS.sage, color: "#11151B" }}>見直し</span>
+            )}
             {dueColor && (
               <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 3, border: `1px solid ${dueColor}`, color: dueColor, background: `${dueColor}1A` }}>{fmtDueMD(task.due_date)}</span>
             )}
             {nearDue && (
-              <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3, background: COLORS.rust, color: "#fff" }}>期限間近</span>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onPromote(task); }}
+                title="①すぐやる へ移動"
+                style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3, background: COLORS.rust, color: "#fff", border: "none", cursor: "pointer", fontFamily: "'IBM Plex Sans JP', sans-serif" }}
+              >期限間近</button>
             )}
           </div>
         )}
@@ -3415,13 +3587,14 @@ function PriorityTaskForm({ initial, onSave, onDelete, onClose }) {
   const [quadrant, setQuadrant] = useState(quadrantInfo(initial?.quadrant ?? 2).q);
   const [dueDate, setDueDate] = useState(initial?.due_date ? String(initial.due_date).slice(0, 10) : "");
   const [note, setNote] = useState(initial?.note || "");
+  const [reviewDate, setReviewDate] = useState(initial?.review_date ? String(initial.review_date).slice(0, 10) : "");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
     if (!title.trim()) { setMsg("タイトルは必須です"); return; }
     setBusy(true);
-    const ok = await onSave({ title: title.trim(), quadrant, due_date: dueDate || null, note: note.trim() || null });
+    const ok = await onSave({ title: title.trim(), quadrant, due_date: dueDate || null, review_date: reviewDate || null, note: note.trim() || null });
     setBusy(false);
     if (ok) onClose();
   };
@@ -3458,6 +3631,7 @@ function PriorityTaskForm({ initial, onSave, onDelete, onClose }) {
         </div>
       </div>
       <Field label="期限（任意）"><input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} style={full} /></Field>
+      <Field label="次に触る日（任意）"><input type="date" value={reviewDate} onChange={(e) => setReviewDate(e.target.value)} style={full} /></Field>
       <Field label="メモ（任意）"><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} style={{ ...full, resize: "vertical" }} /></Field>
       {msg && <div style={{ fontSize: 12, color: COLORS.rust }}>{msg}</div>}
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
